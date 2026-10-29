@@ -5,7 +5,6 @@
 ARG RUST_IMAGE=rust:1.98.0-slim-trixie@sha256:17d1ba895198f9934c6314ec5346a0d5115372f3243390c3d731e242f35c2f27
 ARG JDK_IMAGE=eclipse-temurin:21.0.12_8-jdk-noble@sha256:4d271cd5e0624598cf563342f47281b09cb364bc13acbbd7251f49f83470018d
 
-# Flutter's compileSdk and ndkVersion, and the build tools AGP uses. sdkmanager checks each package.
 FROM --platform=linux/amd64 ${JDK_IMAGE} AS sdk
 ENV ANDROID_HOME=/opt/android-sdk
 ADD https://dl.google.com/android/repository/commandlinetools-linux-16111833_latest.zip /tmp/cmdline-tools.zip
@@ -46,6 +45,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends git xz-utils \
     && git config --global --add safe.directory /opt/flutter
 ENV PATH=/opt/flutter/bin:$PATH
 RUN flutter config --no-analytics --android-sdk $ANDROID_HOME && flutter precache --android
+ADD --checksum=sha256:b266d5ff6b90eada6dc3b20cb090e3731302e553a27c5d3e4df1f0d76beaff06 https://services.gradle.org/distributions/gradle-9.3.1-bin.zip /opt/gradle-9.3.1-bin.zip
 
 FROM flutter AS apk-build
 # The Gradle daemon would outlive the build step.
@@ -56,9 +56,17 @@ RUN flutter pub get --enforce-lockfile
 COPY app/lib lib
 COPY app/assets assets
 COPY app/android android
+RUN grep -Fqx 'distributionUrl=https\://services.gradle.org/distributions/gradle-9.3.1-bin.zip' android/gradle/wrapper/gradle-wrapper.properties \
+    || { echo "The app's Gradle wrapper no longer matches /opt/gradle-9.3.1-bin.zip: update Dockerfile.app"; exit 1; } \
+    && sed -i 's|^distributionUrl=.*|distributionUrl=file\\:///opt/gradle-9.3.1-bin.zip|' android/gradle/wrapper/gradle-wrapper.properties
 COPY --from=native /libzkemv.so android/app/src/main/jniLibs/arm64-v8a/
 ARG BUILD_MODE=release
+# Kept between builds: Gradle's home (the unpacked distribution, Maven libraries), Flutter's
+# Gradle plugin compiled from the SDK's source, the project's Gradle state and the build outputs.
 RUN --mount=type=cache,target=/root/.gradle,sharing=locked \
+    --mount=type=cache,target=/opt/flutter/packages/flutter_tools/gradle/build,sharing=locked \
+    --mount=type=cache,target=/opt/flutter/packages/flutter_tools/gradle/.gradle,sharing=locked \
+    --mount=type=cache,target=/zkemv/app/android/.gradle,sharing=locked \
     --mount=type=cache,target=/zkemv/app/build,sharing=locked \
     flutter build apk --${BUILD_MODE} --target-platform android-arm64 \
     && cp build/app/outputs/flutter-apk/app-${BUILD_MODE}.apk /
