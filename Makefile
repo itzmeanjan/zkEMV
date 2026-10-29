@@ -9,13 +9,7 @@ DATA_DIR     := resources/data
 APP_DIR      := app
 NATIVE_DIR   := $(APP_DIR)/native
 APP_ASSETS   := $(APP_DIR)/assets/generated
-APP_JNI      := $(APP_DIR)/android/app/src/main/jniLibs/arm64-v8a
-# Flutter's default ndkVersion, and the app's minSdk.
-NDK_VERSION  ?= 28.2.13676358
-ANDROID_API  ?= 24
-NDK_BIN      := $(ANDROID_HOME)/ndk/$(NDK_VERSION)/toolchains/llvm/prebuilt/linux-x86_64/bin
-# Cargo features of the app's native library, e.g. self-test (proves the synthetic taps under the test CA).
-NATIVE_FEATURES ?=
+APK_DIR      := $(APP_DIR)/build/docker
 
 .PHONY: help
 help: ## Shows the help menu
@@ -64,37 +58,26 @@ bench-android: ## Runs the benchmark inside Android device over `adb`
 	adb shell 'cd $(ANDROID_DIR) && ZKEMV_CIRCUITS=$(ANDROID_DIR)/circuits ./prove_verify --bench --noplot'
 
 .PHONY: app-keys
-app-keys: ## Compiles the circuits, then writes the app's proving and verifying keys, CA table and BIN table to its assets
+app-keys: ## Prepares app assets
 	cd $(CIRCUITS_DIR) && nargo compile --workspace
 	cd $(NATIVE_DIR) && cargo run --locked --release --bin prepare-keys -- ../assets/generated/keys $(foreach c,$(CIRCUITS),../../$(CIRCUITS_DIR)/target/$(c).json)
 	cp $(DATA_DIR)/certificate-authority-public-keys.json $(DATA_DIR)/bin-table.json $(APP_ASSETS)/
 
-.PHONY: app-native
-app-native: ## Cross-compiles the app's native library for arm64 Android with the NDK
-	cd $(NATIVE_DIR) && \
-	CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$(NDK_BIN)/aarch64-linux-android$(ANDROID_API)-clang \
-	CC_aarch64_linux_android=$(NDK_BIN)/aarch64-linux-android$(ANDROID_API)-clang \
-	AR_aarch64_linux_android=$(NDK_BIN)/llvm-ar \
-	CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" \
-	cargo build --locked --release --target aarch64-linux-android --lib --features "$(NATIVE_FEATURES)"
-	mkdir -p $(APP_JNI)
-	cp $(NATIVE_DIR)/target/aarch64-linux-android/release/libzkemv.so $(APP_JNI)/
-
 .PHONY: app-debug
-app-debug: app-keys app-native ## Builds the app's debug APK
-	cd $(APP_DIR) && flutter build apk --debug --target-platform android-arm64
+app-debug: app-keys ## Builds the app's debug APK in Docker
+	docker build -f Dockerfile.app --build-arg BUILD_MODE=debug --output $(APK_DIR) .
 
 .PHONY: app-release
-app-release: app-keys app-native ## Builds the app's release APK
-	cd $(APP_DIR) && flutter build apk --release --target-platform android-arm64
+app-release: app-keys ## Builds the app's release APK in Docker
+	docker build -f Dockerfile.app --build-arg BUILD_MODE=release --output $(APK_DIR) .
 
 .PHONY: app-install-debug
-app-install-debug: app-debug ## Installs the app's debug APK on the adb device, keeping its data
-	adb install -r $(APP_DIR)/build/app/outputs/flutter-apk/app-debug.apk
+app-install-debug: app-debug ## Installs the app's debug APK on device
+	adb install -r $(APK_DIR)/app-debug.apk
 
 .PHONY: app-install-release
-app-install-release: app-release ## Installs the app's release APK on the adb device, keeping its data
-	adb install -r $(APP_DIR)/build/app/outputs/flutter-apk/app-release.apk
+app-install-release: app-release ## Installs the app's release APK on device
+	adb install -r $(APK_DIR)/app-release.apk
 
 .PHONY: test-app-native
 test-app-native: ## Tests the app's native library on the host
@@ -132,4 +115,4 @@ format-check-rust: ## Checks Rust source format
 
 .PHONY: clean
 clean: ## Removes build artifacts
-	rm -rf $(CIRCUITS_DIR)/target $(CIRCUITS_DIR)/artifacts $(EMV_DIR)/target
+	rm -rf $(CIRCUITS_DIR)/target $(CIRCUITS_DIR)/artifacts $(EMV_DIR)/target $(APP_DIR)/build $(APP_ASSETS) $(NATIVE_DIR)/target
