@@ -89,11 +89,11 @@ app-release: app-keys app-native ## Builds the app's release APK
 	cd $(APP_DIR) && flutter build apk --release --target-platform android-arm64
 
 .PHONY: app-install-debug
-app-install-debug: ## Installs the app's debug APK on the adb device, keeping its data
+app-install-debug: app-debug ## Installs the app's debug APK on the adb device, keeping its data
 	adb install -r $(APP_DIR)/build/app/outputs/flutter-apk/app-debug.apk
 
 .PHONY: app-install-release
-app-install-release: ## Installs the app's release APK on the adb device, keeping its data
+app-install-release: app-release ## Installs the app's release APK on the adb device, keeping its data
 	adb install -r $(APP_DIR)/build/app/outputs/flutter-apk/app-release.apk
 
 .PHONY: test-app-native
