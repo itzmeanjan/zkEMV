@@ -80,8 +80,6 @@ app-native: ## Cross-compiles the app's native library for arm64 Android with th
 	mkdir -p $(APP_JNI)
 	cp $(NATIVE_DIR)/target/aarch64-linux-android/release/libzkemv.so $(APP_JNI)/
 
-# The native library is built for arm64 only, and always in release: prove time is meaningless otherwise.
-
 .PHONY: app-debug
 app-debug: app-keys app-native ## Builds the app's debug APK
 	cd $(APP_DIR) && flutter build apk --debug --target-platform android-arm64
@@ -90,9 +88,6 @@ app-debug: app-keys app-native ## Builds the app's debug APK
 app-release: app-keys app-native ## Builds the app's release APK
 	cd $(APP_DIR) && flutter build apk --release --target-platform android-arm64
 
-# `adb install -r` replaces the APK and keeps the app's data (its wallet). Both build types are
-# signed with the debug key, so either can replace the other.
-
 .PHONY: app-install-debug
 app-install-debug: ## Installs the app's debug APK on the adb device, keeping its data
 	adb install -r $(APP_DIR)/build/app/outputs/flutter-apk/app-debug.apk
@@ -100,12 +95,6 @@ app-install-debug: ## Installs the app's debug APK on the adb device, keeping it
 .PHONY: app-install-release
 app-install-release: ## Installs the app's release APK on the adb device, keeping its data
 	adb install -r $(APP_DIR)/build/app/outputs/flutter-apk/app-release.apk
-
-.PHONY: app-reinstall-debug
-app-reinstall-debug: app-debug app-install-debug ## Rebuilds the debug APK and reinstalls it, keeping the app's data
-
-.PHONY: app-reinstall-release
-app-reinstall-release: app-release app-install-release ## Rebuilds the release APK and reinstalls it, keeping the app's data
 
 .PHONY: test-app-native
 test-app-native: ## Tests the app's native library on the host
