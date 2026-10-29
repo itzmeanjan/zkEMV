@@ -1,0 +1,67 @@
+# check=skip=FromPlatformFlagConstDisallowed
+# Builds the zkCard APK for arm64 Android target:
+#   docker build -f Dockerfile.app --build-arg BUILD_MODE=release --output <dir> .
+
+ARG RUST_IMAGE=rust:1.98.0-slim-trixie@sha256:17d1ba895198f9934c6314ec5346a0d5115372f3243390c3d731e242f35c2f27
+ARG JDK_IMAGE=eclipse-temurin:21.0.12_8-jdk-noble@sha256:4d271cd5e0624598cf563342f47281b09cb364bc13acbbd7251f49f83470018d
+
+# Flutter's compileSdk and ndkVersion, and the build tools AGP uses. sdkmanager checks each package.
+FROM --platform=linux/amd64 ${JDK_IMAGE} AS sdk
+ENV ANDROID_HOME=/opt/android-sdk
+ADD https://dl.google.com/android/repository/commandlinetools-linux-16111833_latest.zip /tmp/cmdline-tools.zip
+RUN apt-get update && apt-get install -y --no-install-recommends unzip \
+    && echo "e025545c62a8e64c7559119566a569fb1dec5f60  /tmp/cmdline-tools.zip" | sha1sum -c \
+    && unzip -q /tmp/cmdline-tools.zip -d /tmp && rm /tmp/cmdline-tools.zip \
+    && mkdir -p $ANDROID_HOME/cmdline-tools && mv /tmp/cmdline-tools $ANDROID_HOME/cmdline-tools/latest \
+    && yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null \
+    && $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+
+FROM --platform=linux/amd64 ${RUST_IMAGE} AS native-build
+ARG ANDROID_API=24
+COPY --from=sdk /opt/android-sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64 /opt/ndk
+ENV CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=/opt/ndk/bin/aarch64-linux-android${ANDROID_API}-clang \
+    CC_aarch64_linux_android=/opt/ndk/bin/aarch64-linux-android${ANDROID_API}-clang \
+    AR_aarch64_linux_android=/opt/ndk/bin/llvm-ar \
+    CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+
+WORKDIR /zkemv/app/native
+COPY app/native/rust-toolchain.toml ./
+RUN rustup target add aarch64-linux-android
+COPY emv/Cargo.toml /zkemv/emv/
+COPY emv/src /zkemv/emv/src
+COPY app/native/Cargo.toml app/native/Cargo.lock ./
+COPY app/native/src src
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/zkemv/app/native/target \
+    cargo build --locked --release --target aarch64-linux-android --lib \
+    && cp target/aarch64-linux-android/release/libzkemv.so /
+
+FROM scratch AS native
+COPY --from=native-build /libzkemv.so /
+
+FROM sdk AS flutter
+ADD --checksum=sha256:2132e990f236f8d22e7c6314b29a191a95b10d7cbcfec9b4e2e303d996652cbb https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.47.5-stable.tar.xz /tmp/flutter.tar.xz
+RUN apt-get update && apt-get install -y --no-install-recommends git xz-utils \
+    && tar -xJf /tmp/flutter.tar.xz -C /opt && rm /tmp/flutter.tar.xz \
+    && git config --global --add safe.directory /opt/flutter
+ENV PATH=/opt/flutter/bin:$PATH
+RUN flutter config --no-analytics --android-sdk $ANDROID_HOME && flutter precache --android
+
+FROM flutter AS apk-build
+# The Gradle daemon would outlive the build step.
+ENV GRADLE_OPTS=-Dorg.gradle.daemon=false
+WORKDIR /zkemv/app
+COPY app/pubspec.yaml app/pubspec.lock ./
+RUN flutter pub get --enforce-lockfile
+COPY app/lib lib
+COPY app/assets assets
+COPY app/android android
+COPY --from=native /libzkemv.so android/app/src/main/jniLibs/arm64-v8a/
+ARG BUILD_MODE=release
+RUN --mount=type=cache,target=/root/.gradle,sharing=locked \
+    --mount=type=cache,target=/zkemv/app/build,sharing=locked \
+    flutter build apk --${BUILD_MODE} --target-platform android-arm64 \
+    && cp build/app/outputs/flutter-apk/app-${BUILD_MODE}.apk /
+
+FROM scratch
+COPY --from=apk-build /app-*.apk /
