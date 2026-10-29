@@ -101,9 +101,13 @@ class _EmptyWalletState extends State<EmptyWallet>
 /// The wallet: [EmptyWallet] without cards, else the cards peeking out of the pocket,
 /// oldest at the back. Each card slides in when it first appears.
 class Wallet extends StatelessWidget {
-  const Wallet({super.key, required this.cards});
+  const Wallet({super.key, required this.cards, this.onCardTap});
 
   final List<WalletCard> cards;
+
+  /// Called with the card whose visible part was tapped; the pocket takes taps on the
+  /// rest.
+  final ValueChanged<WalletCard>? onCardTap;
 
   @override
   Widget build(BuildContext context) {
@@ -146,7 +150,12 @@ class Wallet extends StatelessWidget {
                   top: pocketTop - frontShown - step * (n - 1 - i),
                   width: cardWidth,
                   height: cardHeight,
-                  child: _SlideIn(child: CardFace(card: card)),
+                  child: _SlideIn(
+                    child: GestureDetector(
+                      onTap: onCardTap == null ? null : () => onCardTap!(card),
+                      child: CardFace(card: card),
+                    ),
+                  ),
                 ),
               Positioned(
                 left: 0,

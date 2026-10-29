@@ -6,6 +6,7 @@ import '../nfc_state.dart';
 import '../tap/card_listener.dart';
 import '../tap/tap_session.dart';
 import '../wallet/store.dart';
+import 'proof_history.dart';
 import 'tap_screen.dart';
 import 'wallet.dart';
 
@@ -94,7 +95,11 @@ class _HomePageState extends State<HomePage> {
                 builder: (context, _) => Column(
                   children: [
                     const Spacer(flex: 2),
-                    Wallet(cards: store.cards),
+                    Wallet(
+                      cards: store.cards,
+                      onCardTap: (card) =>
+                          showProofHistory(context, store, card),
+                    ),
                     if (store.cards.isEmpty) ...[
                       const SizedBox(height: 16),
                       Text(
