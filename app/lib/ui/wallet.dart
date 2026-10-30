@@ -98,10 +98,47 @@ class _EmptyWalletState extends State<EmptyWallet>
   );
 }
 
+/// Where [Wallet] puts its pieces for [count] cards, in its own coordinates.
+class WalletLayout {
+  WalletLayout(double maxWidth, this.count) : width = min(maxWidth, 360.0) {
+    cardWidth = width * 0.82;
+    cardHeight = cardWidth / cardAspectRatio;
+    pocketHeight = cardHeight * 0.72;
+    // Each card behind shows a strip with its brand and last four digits.
+    step = count == 1 ? 0.0 : min(44.0, 220.0 / (count - 1));
+    frontShown = cardHeight * 0.5;
+    height = pocketHeight + frontShown + step * (count - 1) + 8;
+    pocketTop = height - pocketHeight;
+  }
+
+  final int count;
+  final double width;
+  late final double cardWidth;
+  late final double cardHeight;
+  late final double pocketHeight;
+  late final double step;
+  late final double frontShown;
+  late final double height;
+  late final double pocketTop;
+
+  double get cardLeft => (width - cardWidth) / 2;
+
+  /// Card [index], oldest first.
+  double cardTop(int index) =>
+      pocketTop - frontShown - step * (count - 1 - index);
+}
+
 /// The wallet: [EmptyWallet] without cards, else the cards peeking out of the pocket,
-/// oldest at the back. Each card slides in when it first appears.
+/// oldest at the back. Each card slides in when it first appears, if [slideIn].
 class Wallet extends StatelessWidget {
-  const Wallet({super.key, required this.cards, this.onCardTap});
+  const Wallet({
+    super.key,
+    required this.cards,
+    this.onCardTap,
+    this.hidden,
+    this.slideIn = true,
+    this.proofCount,
+  });
 
   final List<WalletCard> cards;
 
@@ -109,25 +146,23 @@ class Wallet extends StatelessWidget {
   /// rest.
   final ValueChanged<WalletCard>? onCardTap;
 
+  /// The id of a card left out, its place kept: the tap screen draws it arriving.
+  final String? hidden;
+
+  final bool slideIn;
+
+  /// How many proofs a card has, shown on its face.
+  final int Function(String cardId)? proofCount;
+
   @override
   Widget build(BuildContext context) {
     if (cards.isEmpty) return const EmptyWallet();
     return LayoutBuilder(
       builder: (context, constraints) {
-        final double width = min(constraints.maxWidth, 360.0);
-        final double cardWidth = width * 0.82;
-        final double cardHeight = cardWidth / cardAspectRatio;
-        final double pocketHeight = cardHeight * 0.72;
-        final int n = cards.length;
-        // Each card behind shows a strip with its brand and last four digits.
-        final double step = n == 1 ? 0.0 : min(44.0, 220.0 / (n - 1));
-        final double frontShown = cardHeight * 0.5;
-        final double height = pocketHeight + frontShown + step * (n - 1) + 8;
-        final double pocketTop = height - pocketHeight;
-
+        final l = WalletLayout(constraints.maxWidth, cards.length);
         return SizedBox(
-          width: width,
-          height: height,
+          width: l.width,
+          height: l.height,
           child: Stack(
             clipBehavior: Clip.none,
             children: [
@@ -135,7 +170,7 @@ class Wallet extends StatelessWidget {
                 left: 0,
                 right: 0,
                 bottom: 0,
-                height: pocketHeight + 28,
+                height: l.pocketHeight + 28,
                 child: const DecoratedBox(
                   decoration: BoxDecoration(
                     color: _leather,
@@ -144,24 +179,31 @@ class Wallet extends StatelessWidget {
                 ),
               ),
               for (final (i, card) in cards.indexed)
-                Positioned(
-                  key: ValueKey(card.id),
-                  left: (width - cardWidth) / 2,
-                  top: pocketTop - frontShown - step * (n - 1 - i),
-                  width: cardWidth,
-                  height: cardHeight,
-                  child: _SlideIn(
-                    child: GestureDetector(
-                      onTap: onCardTap == null ? null : () => onCardTap!(card),
-                      child: CardFace(card: card),
+                if (card.id != hidden)
+                  Positioned(
+                    key: ValueKey(card.id),
+                    left: l.cardLeft,
+                    top: l.cardTop(i),
+                    width: l.cardWidth,
+                    height: l.cardHeight,
+                    child: _SlideIn(
+                      enabled: slideIn,
+                      child: GestureDetector(
+                        onTap: onCardTap == null
+                            ? null
+                            : () => onCardTap!(card),
+                        child: CardFace(
+                          card: card,
+                          proofs: proofCount?.call(card.id),
+                        ),
+                      ),
                     ),
                   ),
-                ),
               Positioned(
                 left: 0,
                 right: 0,
                 bottom: 0,
-                height: pocketHeight,
+                height: l.pocketHeight,
                 child: const CustomPaint(painter: _PocketPainter()),
               ),
             ],
@@ -172,10 +214,11 @@ class Wallet extends StatelessWidget {
   }
 }
 
-/// Drops its child in from above, once, when first built.
+/// Drops its child in from above, once, when first built, if [enabled].
 class _SlideIn extends StatefulWidget {
-  const _SlideIn({required this.child});
+  const _SlideIn({required this.enabled, required this.child});
 
+  final bool enabled;
   final Widget child;
 
   @override
@@ -187,6 +230,7 @@ class _SlideInState extends State<_SlideIn>
   late final _controller = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 900),
+    value: widget.enabled ? 0 : 1,
   )..forward();
 
   late final _drop = CurvedAnimation(
@@ -214,9 +258,22 @@ class _SlideInState extends State<_SlideIn>
 /// A card in the wallet: its brand and last four digits along the top edge, the part that
 /// shows when cards overlap. Its colour derives from the card's id.
 class CardFace extends StatelessWidget {
-  const CardFace({super.key, required this.card});
+  CardFace({super.key, required WalletCard card, this.proofs})
+    : scheme = card.scheme,
+      last4 = card.last4,
+      id = card.id;
 
-  final WalletCard card;
+  /// Before the card's id is known: the scheme's first colour.
+  const CardFace.preview({super.key, required this.scheme, required this.last4})
+    : id = null,
+      proofs = null;
+
+  final CardScheme scheme;
+  final String last4;
+  final String? id;
+
+  /// Shown between the brand and the last four digits, if given.
+  final int? proofs;
 
   static const _visa = [
     [Color(0xFF1A237E), Color(0xFF3F51B5)],
@@ -233,12 +290,16 @@ class CardFace extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final List<List<Color>> palette = switch (card.scheme) {
+    final List<List<Color>> palette = switch (scheme) {
       CardScheme.visaFdda => _visa,
       CardScheme.mastercardDda => _mastercard,
     };
     final List<Color> colors =
-        palette[int.parse(card.id.substring(0, 8), radix: 16) % palette.length];
+        palette[switch (id) {
+          null => 0,
+          final String id =>
+            int.parse(id.substring(0, 8), radix: 16) % palette.length,
+        }];
     const text = TextStyle(color: Colors.white, fontWeight: FontWeight.w600);
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -263,10 +324,31 @@ class CardFace extends StatelessWidget {
           children: [
             Row(
               children: [
-                Text(card.scheme.brand, style: text.copyWith(fontSize: 17)),
-                const Spacer(),
+                Text(scheme.brand, style: text.copyWith(fontSize: 17)),
+                // Takes the space between, and gives way on a narrow card.
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Text(
+                      switch (proofs) {
+                        null => '',
+                        1 => '1 proof',
+                        final int n => '$n proofs',
+                      },
+                      textAlign: TextAlign.right,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: text.copyWith(
+                        color: Colors.white70,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ),
                 Text(
-                  '•••• ${card.last4}',
+                  '•••• $last4',
                   style: text.copyWith(
                     fontSize: 15,
                     fontFeatures: const [FontFeature.tabularFigures()],
@@ -329,7 +411,7 @@ class _DashedCardPainter extends CustomPainter {
       const Radius.circular(14),
     );
     canvas.drawRRect(rect, Paint()..color = color.withValues(alpha: 0.12));
-    _dash(
+    drawDashed(
       canvas,
       Path()..addRRect(rect.deflate(1)),
       Paint()
@@ -367,7 +449,7 @@ class _PocketPainter extends CustomPainter {
           colors: [_pocketTop, _pocketBottom],
         ).createShader(Offset.zero & size),
     );
-    _dash(
+    drawDashed(
       canvas,
       Path()..addRRect(rect.deflate(9)),
       Paint()
@@ -398,16 +480,21 @@ class _PocketPainter extends CustomPainter {
   bool shouldRepaint(_PocketPainter old) => false;
 }
 
-void _dash(
+/// Strokes [path] in dashes; a growing [offset] moves them forward along it.
+void drawDashed(
   Canvas canvas,
   Path path,
   Paint paint, {
   required double dash,
   required double gap,
+  double offset = 0,
 }) {
+  final double period = dash + gap;
   for (final PathMetric metric in path.computeMetrics()) {
-    for (var d = 0.0; d < metric.length; d += dash + gap) {
-      canvas.drawPath(metric.extractPath(d, d + dash), paint);
+    for (double d = offset % period - period; d < metric.length; d += period) {
+      if (d + dash > 0) {
+        canvas.drawPath(metric.extractPath(max(0, d), d + dash), paint);
+      }
     }
   }
 }

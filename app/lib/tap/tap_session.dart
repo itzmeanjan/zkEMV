@@ -21,6 +21,7 @@ class TapStatus {
     this.retry = false,
     this.prove,
     this.newCard = false,
+    this.card,
   });
 
   final TapPhase phase;
@@ -38,6 +39,9 @@ class TapStatus {
   /// For [TapPhase.done].
   final Duration? prove;
   final bool newCard;
+
+  /// For [TapPhase.done]: the card as the wallet holds it.
+  final WalletCard? card;
 
   TapStatus copyWith(TapPhase phase, {CardIdentity? identity}) =>
       TapStatus(phase, identity: identity ?? this.identity);
@@ -129,6 +133,7 @@ class TapSession extends ValueNotifier<TapStatus> {
         identity: read.identity,
         prove: prove,
         newCard: newCard,
+        card: store.cards.firstWhere((c) => c.id == cardId),
       );
     } on Object catch (e) {
       final (:String error, :String? details, :bool retry) = _describe(e);
@@ -217,13 +222,13 @@ class TapSession extends ValueNotifier<TapStatus> {
           retry: false,
         ),
         CardLost() => (
-          error: 'Card moved too soon. Hold it until the phone vibrates.',
+          error: 'Hold card until phone vibrates.',
           details: null,
           retry: true,
         ),
         CardRefused() => (error: '$e', details: null, retry: true),
         ZkemvException(:final message) => (
-          error: 'Proof failed.',
+          error: 'Proving failed.',
           details: message,
           retry: true,
         ),

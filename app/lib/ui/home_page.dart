@@ -31,6 +31,9 @@ class _HomePageState extends State<HomePage> {
   final _session = ValueNotifier<TapSession?>(null);
   Route<void>? _tapRoute;
 
+  /// The tap screen drops a new card into a copy of this wallet, laid over it.
+  final GlobalKey _walletKey = GlobalKey();
+
   @override
   void initState() {
     super.initState();
@@ -64,7 +67,10 @@ class _HomePageState extends State<HomePage> {
     _session.value = session;
     if (_tapRoute == null) {
       final route = PageRouteBuilder<void>(
-        pageBuilder: (_, _, _) => TapScreen(session: _session),
+        // Keeps this page laid out underneath, for the tap screen to find the wallet.
+        opaque: false,
+        pageBuilder: (_, _, _) =>
+            TapScreen(session: _session, walletKey: _walletKey),
         transitionsBuilder: (_, animation, _, child) =>
             FadeTransition(opacity: animation, child: child),
       );
@@ -75,7 +81,7 @@ class _HomePageState extends State<HomePage> {
     }
     await session.run(card.transceive);
     if (session.value.phase == TapPhase.done) {
-      await Future<void>.delayed(const Duration(seconds: 2));
+      await Future<void>.delayed(doneHold(session.value));
       final Route<void>? route = _tapRoute;
       if (mounted && route != null && route.isCurrent) {
         Navigator.of(context).pop();
@@ -100,7 +106,9 @@ class _HomePageState extends State<HomePage> {
                   children: [
                     const Spacer(flex: 2),
                     Wallet(
+                      key: _walletKey,
                       cards: store.cards,
+                      proofCount: store.proofCount,
                       onCardTap: (card) =>
                           showProofHistory(context, store, card),
                     ),
