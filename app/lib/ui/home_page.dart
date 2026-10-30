@@ -125,7 +125,7 @@ class _HomePageState extends State<HomePage> {
           color: Color(0xFFFF1744),
         ),
         NfcState.unsupported => const _Banner(
-          'This device has no NFC.',
+          'No NFC on this device.',
           icon: Icons.nfc,
           color: Color(0xFFFF1744),
         ),

@@ -62,7 +62,7 @@ class UnsupportedCard implements Exception {
 /// The card left the field, or the link failed, before the read finished.
 class CardLost implements Exception {
   @override
-  String toString() => 'The card moved away too soon.';
+  String toString() => 'Card moved too soon.';
 }
 
 /// The card answered a command with an error status word.
@@ -74,7 +74,7 @@ class CardRefused implements Exception {
 
   @override
   String toString() =>
-      'The card refused $command (${sw.toRadixString(16).toUpperCase()}).';
+      'Card refused $command (${sw.toRadixString(16).toUpperCase()}).';
 }
 
 const _visaRid = 'a000000003';
@@ -158,7 +158,7 @@ class EmvReader {
           } else if (record case [Tlv(tag: 0x70, :final value)]) {
             staticData.add(value);
           } else {
-            throw UnsupportedCard("This card's signed records are malformed.");
+            throw UnsupportedCard('Malformed card records.');
           }
         }
       }
@@ -205,11 +205,13 @@ class EmvReader {
       }
     }
     if (entries.isEmpty) {
-      throw UnsupportedCard('This is not a contactless payment card.');
+      throw UnsupportedCard('Not a payment card.');
     }
-    final name = _otherSchemes[_rid(entries.first.aid)] ?? 'These';
+    final name = _otherSchemes[_rid(entries.first.aid)];
     throw UnsupportedCard(
-      '$name cards are not supported yet. zkCard supports Visa and Mastercard.',
+      name == null
+          ? 'Only Visa and Mastercard work.'
+          : "$name isn't supported yet.",
     );
   }
 
@@ -230,9 +232,7 @@ class EmvReader {
       // Format 2 (77) tags the SDAD; format 1 (80) is the SDAD.
       return findTag(resp, 0x9F4B)?.value ?? findTag(resp, 0x80)?.value;
     }
-    throw UnsupportedCard(
-      "This card's signed data layout is not supported yet.",
-    );
+    throw UnsupportedCard('Unsupported data layout.');
   }
 
   CardRead _assemble(
@@ -247,30 +247,28 @@ class EmvReader {
     final widths = _widths[scheme]!;
     Uint8List need(int tag) =>
         findTag(nodes, tag)?.value ??
-        (throw UnsupportedCard(
-          'This card does not support offline data authentication.',
-        ));
+        (throw UnsupportedCard('No offline authentication.'));
     int exponent(int tag) => switch (need(tag)) {
       [3] => 3,
-      _ => throw UnsupportedCard("This card's key exponent is not supported."),
+      _ => throw UnsupportedCard('Unsupported key exponent.'),
     };
     Uint8List sized(int tag, int length) {
       final v = need(tag);
       if (v.length != length) {
-        throw UnsupportedCard("This card's key sizes are not supported yet.");
+        throw UnsupportedCard('Unsupported key size.');
       }
       return v;
     }
 
     if (sdad == null) {
-      throw UnsupportedCard('The card did not sign the challenge.');
+      throw UnsupportedCard("Card didn't sign the challenge.");
     }
     if (sdad.length != widths.sdad) {
-      throw UnsupportedCard("This card's key sizes are not supported yet.");
+      throw UnsupportedCard('Unsupported key size.');
     }
     final caIndex = switch (need(0x8F)) {
       [final i] => i,
-      _ => throw UnsupportedCard("This card's CA key index is malformed."),
+      _ => throw UnsupportedCard('Malformed CA key index.'),
     };
     final common = {
       'issuer_pubkey_cert': hex(sized(0x90, _issuerCertLength)),
@@ -312,13 +310,11 @@ class EmvReader {
     final withAip = switch (tagList) {
       null => false,
       [0x82] => true,
-      _ => throw UnsupportedCard(
-        "This card's signed data layout is not supported yet.",
-      ),
+      _ => throw UnsupportedCard('Unsupported data layout.'),
     };
     final out = Uint8List.fromList([...records, if (withAip) ...aip]);
     if (out.length > 256) {
-      throw UnsupportedCard("This card's signed data is too long.");
+      throw UnsupportedCard('Signed data too long.');
     }
     return out;
   }

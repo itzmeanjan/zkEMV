@@ -59,7 +59,7 @@ class _TapView extends StatelessWidget {
       TapPhase.failed => (
         colors.error,
         'Could not add card',
-        '${status.error}\nTap the card again to retry.',
+        status.retry ? '${status.error}\nTap again to retry.' : status.error!,
       ),
     };
 
@@ -107,6 +107,17 @@ class _TapView extends StatelessWidget {
                       ),
                       textAlign: TextAlign.center,
                     ),
+                    if (status.details case final details?)
+                      TextButton(
+                        onPressed: () => showDialog<void>(
+                          context: context,
+                          builder: (context) => AlertDialog(
+                            title: const Text('Details'),
+                            content: SelectableText(details),
+                          ),
+                        ),
+                        child: const Text('Details'),
+                      ),
                     const Spacer(),
                     if (status.phase == TapPhase.failed)
                       FilledButton(

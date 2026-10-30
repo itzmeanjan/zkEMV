@@ -17,6 +17,8 @@ class TapStatus {
     this.phase, {
     this.identity,
     this.error,
+    this.details,
+    this.retry = false,
     this.prove,
     this.newCard = false,
   });
@@ -24,8 +26,14 @@ class TapStatus {
   final TapPhase phase;
   final CardIdentity? identity;
 
-  /// For [TapPhase.failed]: why, for the user.
+  /// For [TapPhase.failed]: why, for the user, in a few words.
   final String? error;
+
+  /// For [TapPhase.failed]: the underlying message, if [error] summarises one.
+  final String? details;
+
+  /// For [TapPhase.failed]: whether tapping again can help.
+  final bool retry;
 
   /// For [TapPhase.done].
   final Duration? prove;
@@ -72,7 +80,7 @@ class TapSession extends ValueNotifier<TapStatus> {
       try {
         Zkemv.callJson('check_ca', input: ca);
       } on ZkemvException {
-        throw UnsupportedCard("zkCard doesn't have this card's CA key.");
+        throw UnsupportedCard('Unknown CA key.');
       }
       await keys;
       final (proof, prove) = await Isolate.run(
@@ -87,7 +95,7 @@ class TapSession extends ValueNotifier<TapStatus> {
       issued = null;
 
       final cardId =
-          nullifier ?? (throw ZkemvException('the proof carries no nullifier'));
+          nullifier ?? (throw ZkemvException('proof has no nullifier'));
       final newCard = !store.cards.any((c) => c.id == cardId);
       final now = DateTime.now();
       await store.add(
@@ -120,10 +128,13 @@ class TapSession extends ValueNotifier<TapStatus> {
         newCard: newCard,
       );
     } catch (e) {
+      final (:error, :details, :retry) = _describe(e);
       value = TapStatus(
         TapPhase.failed,
         identity: value.identity,
-        error: _describe(e),
+        error: error,
+        details: details,
+        retry: retry,
       );
     } finally {
       if (issued != null) Zkemv.call('forget', input: {'id': issued});
@@ -190,12 +201,25 @@ class TapSession extends ValueNotifier<TapStatus> {
   static Uint8List _nonceOf(String challenge) =>
       fromHex(challenge).sublist(1, 5);
 
-  static String _describe(Object e) => switch (e) {
-    UnsupportedCard(:final reason) => reason,
-    CardLost() =>
-      'The card moved away too soon. Hold it still until the phone vibrates.',
-    CardRefused() => '$e',
-    ZkemvException(:final message) => 'Proving failed: $message',
-    _ => 'Something went wrong: $e',
-  };
+  /// Another tap gives an unsupported card the same answer, so it isn't offered.
+  static ({String error, String? details, bool retry}) _describe(Object e) =>
+      switch (e) {
+        UnsupportedCard(:final reason) => (
+          error: reason,
+          details: null,
+          retry: false,
+        ),
+        CardLost() => (
+          error: 'Card moved too soon. Hold it until the phone vibrates.',
+          details: null,
+          retry: true,
+        ),
+        CardRefused() => (error: '$e', details: null, retry: true),
+        ZkemvException(:final message) => (
+          error: 'Proof failed.',
+          details: message,
+          retry: true,
+        ),
+        _ => (error: 'Unexpected error.', details: '$e', retry: true),
+      };
 }
