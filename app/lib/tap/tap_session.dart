@@ -116,6 +116,7 @@ class TapSession extends ValueNotifier<TapStatus> {
           id: '${now.microsecondsSinceEpoch}',
           cardId: cardId,
           createdAt: now,
+          origin: origin,
           challenge: challenge!,
           nonce: hex(_nonceOf(challenge!)),
           year: now.year,

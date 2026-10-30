@@ -1,4 +1,5 @@
 import 'package:zkcard/prover.dart';
+import 'package:zkcard/prover.dart' as prover show origin;
 
 /// A card in the wallet. Holds no card data but the PAN's last four digits, for display.
 class WalletCard {
@@ -39,6 +40,7 @@ class ProofRecord {
     required this.id,
     required this.cardId,
     required this.createdAt,
+    required this.origin,
     required this.challenge,
     required this.nonce,
     required this.year,
@@ -54,6 +56,8 @@ class ProofRecord {
     id: j['id']! as String,
     cardId: j['cardId']! as String,
     createdAt: DateTime.parse(j['createdAt']! as String),
+    // Records from before this field were all for the app's own origin.
+    origin: j['origin'] as String? ?? prover.origin,
     challenge: j['challenge']! as String,
     nonce: j['nonce']! as String,
     year: j['year']! as int,
@@ -71,6 +75,9 @@ class ProofRecord {
   final String id;
   final String cardId;
   final DateTime createdAt;
+
+  /// The verifier that requested the proof, as the prover authenticated it.
+  final String origin;
 
   /// The challenge's wire bytes, hex: scheme, nonce, month, Visa's transaction, scope.
   final String challenge;
@@ -94,6 +101,7 @@ class ProofRecord {
     'id': id,
     'cardId': cardId,
     'createdAt': createdAt.toUtc().toIso8601String(),
+    'origin': origin,
     'challenge': challenge,
     'nonce': nonce,
     'year': year,

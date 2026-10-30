@@ -1,5 +1,6 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:zkcard/ui/tap_screen.dart';
 import 'package:zkcard/wallet/model.dart';
 import 'package:zkcard/wallet/store.dart';
 
@@ -30,7 +31,7 @@ Future<void> showProofHistory(
   ),
 );
 
-class _ProofList extends StatelessWidget {
+class _ProofList extends StatefulWidget {
   const _ProofList({
     required this.card,
     required this.proofs,
@@ -42,12 +43,37 @@ class _ProofList extends StatelessWidget {
   final ScrollController scroll;
 
   @override
+  State<_ProofList> createState() => _ProofListState();
+}
+
+class _ProofListState extends State<_ProofList> {
+  // Keeps each proof's age current while the sheet is open.
+  late final Timer _tick;
+
+  @override
+  void initState() {
+    super.initState();
+    _tick = Timer.periodic(const Duration(seconds: 10), (_) => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _tick.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     const figures = TextStyle(fontFeatures: [FontFeature.tabularFigures()]);
-    final int n = proofs.length;
+    final TextStyle? meta = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    final now = DateTime.now();
+    final int n = widget.proofs.length;
     return ListView.builder(
-      controller: scroll,
+      controller: widget.scroll,
       itemCount: n + 1,
       itemBuilder: (context, i) {
         if (i == 0) {
@@ -56,7 +82,7 @@ class _ProofList extends StatelessWidget {
             child: Row(
               children: [
                 Text(
-                  '${card.scheme.brand} •••• ${card.last4}',
+                  '${widget.card.scheme.brand} •••• ${widget.card.last4}',
                   style: theme.textTheme.titleLarge?.merge(figures),
                 ),
                 const Spacer(),
@@ -70,31 +96,46 @@ class _ProofList extends StatelessWidget {
             ),
           );
         }
-        final ProofRecord p = proofs[i - 1];
+        final ProofRecord p = widget.proofs[i - 1];
         return ListTile(
           contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-          leading: const Icon(Icons.verified_outlined),
+          leading: const Icon(Icons.verified, color: Colors.green),
           title: Text(
-            '•••• ${card.last4} · ${_when(context, p.createdAt)}',
-            style: figures,
+            p.origin,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w600),
           ),
-          subtitle: Text(
-            '${_size(p.proofBytes)} · proved in ${humanDuration(p.prove)}',
-            style: figures,
+          subtitle: Row(
+            children: [
+              Text(
+                '${_seconds(p.prove)} · ${_size(p.proofBytes)}',
+                style: meta,
+              ),
+              const Spacer(),
+              Icon(Icons.schedule, size: 12, color: meta?.color),
+              const SizedBox(width: 3),
+              Text(_ago(now.difference(p.createdAt)), style: meta),
+            ],
           ),
         );
       },
     );
   }
 
-  static String _when(BuildContext context, DateTime t) {
-    final DateTime local = t.toLocal();
-    final MaterialLocalizations l10n = MaterialLocalizations.of(context);
-    final String time = l10n.formatTimeOfDay(
-      TimeOfDay.fromDateTime(local),
-      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
-    );
-    return '${l10n.formatShortDate(local)}, $time';
+  static String _seconds(Duration d) =>
+      '${(d.inMicroseconds / Duration.microsecondsPerSecond).toStringAsFixed(1)}s';
+
+  static String _ago(Duration d) {
+    final int days = d.inDays;
+    return switch (d) {
+      _ when d.inMinutes < 1 => '${d.inSeconds.clamp(0, 59)}s',
+      _ when d.inHours < 1 => '${d.inMinutes}m',
+      _ when days < 1 => '${d.inHours}h',
+      _ when days < 7 => '${days}d',
+      _ when days < 365 => '${days ~/ 7}w',
+      _ => '${days ~/ 365}y',
+    };
   }
 
   static String _size(int bytes) => '${(bytes / 1024).round()} KiB';
