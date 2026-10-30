@@ -99,16 +99,17 @@ lint-rust: ## Lints Rust code
 
 .PHONY: lint-dart
 lint-dart: ## Lints Dart code
-	mkdir -p $(APP_ASSETS)/keys # pubspec.yaml lists them; `make app-keys` fills them
+	mkdir -p $(APP_ASSETS)/keys
 	cd $(APP_DIR) && flutter pub get --enforce-lockfile && flutter analyze --no-pub --fatal-infos
 
 .PHONY: format
-format: ## Formats both Noir and Rust code
+format: ## Formats Noir, Rust and Dart code
 	cd $(CIRCUITS_DIR) && nargo fmt
 	cd $(EMV_DIR) && cargo fmt
+	cd $(APP_DIR) && dart format lib
 
 .PHONY: format-check
-format-check: format-check-noir format-check-rust ## Checks all source format
+format-check: format-check-noir format-check-rust format-check-dart ## Checks all source format
 
 .PHONY: format-check-noir
 format-check-noir: ## Checks Noir source format
@@ -117,6 +118,10 @@ format-check-noir: ## Checks Noir source format
 .PHONY: format-check-rust
 format-check-rust: ## Checks Rust source format
 	cd $(EMV_DIR) && cargo fmt --check
+
+.PHONY: format-check-dart
+format-check-dart: ## Checks Dart source format
+	cd $(APP_DIR) && dart format --output=none --set-exit-if-changed lib
 
 .PHONY: clean
 clean: ## Removes build artifacts
