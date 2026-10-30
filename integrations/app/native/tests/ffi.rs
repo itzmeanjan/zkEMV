@@ -5,7 +5,7 @@ use std::sync::Once;
 use serde_json::{Value, json};
 use zkemv::{zkemv_call, zkemv_free};
 
-const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
 
 fn call(method: &str, input: &Value, blob: &[u8]) -> Result<Vec<u8>, String> {
     let input = if input.is_null() { Vec::new() } else { input.to_string().into_bytes() };

@@ -20,7 +20,7 @@ self-test = ["dep:num-bigint", "dep:sha1"]
 [dependencies]
 anyhow = "=1.0.104"
 const-hex = { version = "=1.19.3", features = ["serde"] }
-emv = { path = "../../emv" }
+emv = { path = "../../../emv" }
 num-bigint = { version = "=0.5.1", optional = true }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.151"

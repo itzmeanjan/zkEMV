@@ -6,7 +6,7 @@ CIRCUITS     := visa_fdda mastercard_dda
 ANDROID_DIR  ?= /data/local/tmp/zkemv
 ANDROID_OUT  := $(EMV_DIR)/target/android
 DATA_DIR     := resources/data
-APP_DIR      := app
+APP_DIR      := integrations/app
 NATIVE_DIR   := $(APP_DIR)/native
 APP_ASSETS   := $(APP_DIR)/assets/generated
 APK_DIR      := $(APP_DIR)/build/docker
@@ -63,7 +63,7 @@ bench-android: ## Runs the benchmark inside Android device over `adb`
 .PHONY: app-keys
 app-keys: ## Prepares app assets
 	cd $(CIRCUITS_DIR) && nargo compile --workspace
-	cd $(NATIVE_DIR) && cargo run --locked --release --bin prepare-keys -- ../assets/generated/keys $(foreach c,$(CIRCUITS),../../$(CIRCUITS_DIR)/target/$(c).json)
+	cd $(NATIVE_DIR) && cargo run --locked --release --bin prepare-keys -- ../assets/generated/keys $(foreach c,$(CIRCUITS),$(CURDIR)/$(CIRCUITS_DIR)/target/$(c).json)
 	cp $(DATA_DIR)/certificate-authority-public-keys.json $(DATA_DIR)/bin-table.json $(APP_ASSETS)/
 
 .PHONY: app-signing-key

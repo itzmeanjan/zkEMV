@@ -26,15 +26,15 @@ ENV CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=/opt/ndk/bin/aarch64-linux-android
     AR_aarch64_linux_android=/opt/ndk/bin/llvm-ar \
     CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
 
-WORKDIR /zkemv/app/native
-COPY app/native/rust-toolchain.toml ./
+WORKDIR /zkemv/integrations/app/native
+COPY integrations/app/native/rust-toolchain.toml ./
 RUN rustup target add aarch64-linux-android
 COPY emv/Cargo.toml /zkemv/emv/
 COPY emv/src /zkemv/emv/src
-COPY app/native/Cargo.toml app/native/Cargo.lock ./
-COPY app/native/src src
+COPY integrations/app/native/Cargo.toml integrations/app/native/Cargo.lock ./
+COPY integrations/app/native/src src
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/zkemv/app/native/target \
+    --mount=type=cache,target=/zkemv/integrations/app/native/target \
     cargo build --locked --release --target aarch64-linux-android --lib \
     && cp target/aarch64-linux-android/release/libzkemv.so /
 
@@ -53,12 +53,12 @@ ADD --checksum=sha256:b266d5ff6b90eada6dc3b20cb090e3731302e553a27c5d3e4df1f0d76b
 
 FROM flutter AS apk-build
 ENV GRADLE_OPTS=-Dorg.gradle.daemon=false
-WORKDIR /zkemv/app
-COPY app/pubspec.yaml app/pubspec.lock ./
+WORKDIR /zkemv/integrations/app
+COPY integrations/app/pubspec.yaml integrations/app/pubspec.lock ./
 RUN flutter pub get --enforce-lockfile
-COPY app/lib lib
-COPY app/assets assets
-COPY app/android android
+COPY integrations/app/lib lib
+COPY integrations/app/assets assets
+COPY integrations/app/android android
 RUN grep -Fqx 'distributionUrl=https\://services.gradle.org/distributions/gradle-9.3.1-bin.zip' android/gradle/wrapper/gradle-wrapper.properties \
     || { echo "The app's Gradle wrapper no longer matches /opt/gradle-9.3.1-bin.zip: update Dockerfile.app"; exit 1; } \
     && sed -i 's|^distributionUrl=.*|distributionUrl=file\\:///opt/gradle-9.3.1-bin.zip|' android/gradle/wrapper/gradle-wrapper.properties
@@ -69,8 +69,8 @@ RUN --mount=type=secret,id=zkcard_keystore,required=true \
     --mount=type=cache,target=/root/.gradle,sharing=locked \
     --mount=type=cache,target=/opt/flutter/packages/flutter_tools/gradle/build,sharing=locked \
     --mount=type=cache,target=/opt/flutter/packages/flutter_tools/gradle/.gradle,sharing=locked \
-    --mount=type=cache,target=/zkemv/app/android/.gradle,sharing=locked \
-    --mount=type=cache,target=/zkemv/app/build,sharing=locked \
+    --mount=type=cache,target=/zkemv/integrations/app/android/.gradle,sharing=locked \
+    --mount=type=cache,target=/zkemv/integrations/app/build,sharing=locked \
     ZKCARD_KEYSTORE=/run/secrets/zkcard_keystore ZKCARD_KEYSTORE_PASSWORD_FILE=/run/secrets/zkcard_keystore_password \
     flutter build apk --${BUILD_MODE} --target-platform android-arm64 \
     && cp build/app/outputs/flutter-apk/app-${BUILD_MODE}.apk /

@@ -15,9 +15,9 @@ use sha1::{Digest, Sha1};
 
 use crate::api::{IssueRequest, SchemeName, ScopeRequest, issue_challenge, proving_key, verified_json, verifying_key};
 
-const VISA_FDDA: &[u8] = include_bytes!("../../../circuits/fixtures/visa_fdda.json");
-const MASTERCARD_DDA: &[u8] = include_bytes!("../../../circuits/fixtures/mastercard_dda.json");
-const TEST_CA_KEYS: &[u8] = include_bytes!("../../../circuits/fixtures/test-ca-keys.json");
+const VISA_FDDA: &[u8] = include_bytes!("../../../../circuits/fixtures/visa_fdda.json");
+const MASTERCARD_DDA: &[u8] = include_bytes!("../../../../circuits/fixtures/mastercard_dda.json");
+const TEST_CA_KEYS: &[u8] = include_bytes!("../../../../circuits/fixtures/test-ca-keys.json");
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct Request {
