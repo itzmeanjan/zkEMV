@@ -44,7 +44,7 @@ class ZkemvException implements Exception {
   String toString() => message;
 }
 
-/// Bindings to `libzkemv.so` (`app/native`). Calls block, so run `prove`, `verify`,
+/// Bindings to `libzkemv.so` (`zkcard/native`). Calls block, so run `prove`, `verify`,
 /// `self_test` and key loading off the UI isolate. The library's state (keys, CA table,
 /// issued challenges) is process-wide, shared by all isolates.
 abstract final class Zkemv {

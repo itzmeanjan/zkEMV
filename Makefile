@@ -6,7 +6,7 @@ CIRCUITS     := visa_fdda mastercard_dda
 ANDROID_DIR  ?= /data/local/tmp/zkemv
 ANDROID_OUT  := $(EMV_DIR)/target/android
 DATA_DIR     := resources/data
-APP_DIR      := integrations/app
+APP_DIR      := integrations/zkcard
 NATIVE_DIR   := $(APP_DIR)/native
 APP_ASSETS   := $(APP_DIR)/assets/generated
 APK_DIR      := $(APP_DIR)/build/docker
@@ -80,11 +80,11 @@ app-signing-check:
 
 .PHONY: app-debug
 app-debug: app-signing-check app-keys ## Builds the app's debug APK in Docker
-	docker build -f Dockerfile.app --build-arg BUILD_MODE=debug $(APP_SIGNING) --output $(APK_DIR) .
+	docker build -f Dockerfile.zkcard --build-arg BUILD_MODE=debug $(APP_SIGNING) --output $(APK_DIR) .
 
 .PHONY: app-release
 app-release: app-signing-check app-keys ## Builds the app's release APK in Docker
-	docker build -f Dockerfile.app --build-arg BUILD_MODE=release $(APP_SIGNING) --output $(APK_DIR) .
+	docker build -f Dockerfile.zkcard --build-arg BUILD_MODE=release $(APP_SIGNING) --output $(APK_DIR) .
 
 .PHONY: app-install-debug
 app-install-debug: app-debug ## Installs the app's debug APK on device
