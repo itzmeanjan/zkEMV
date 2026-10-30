@@ -45,6 +45,7 @@ class _ZkCardAppState extends State<ZkCardApp> {
     theme: _theme(_nfc, Brightness.light),
     darkTheme: _theme(_nfc, Brightness.dark),
     themeAnimationDuration: const Duration(milliseconds: 500),
+    navigatorObservers: [homeRouteObserver],
     home: HomePage(nfc: _nfc, keys: widget.keys),
   );
 }

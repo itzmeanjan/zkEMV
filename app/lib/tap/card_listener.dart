@@ -2,8 +2,8 @@ import 'package:flutter/widgets.dart';
 import 'package:nfc_manager/nfc_manager.dart';
 import 'package:nfc_manager/nfc_manager_android.dart';
 
-/// Keeps Android's reader mode on while the app is in the foreground and NFC is on, and
-/// hands each ISO-DEP card to [onCard]. Reader mode reports a card once per entry into the
+/// Keeps Android's reader mode on while the app is in the foreground, NFC is on and its
+/// screen isn't [covered], and hands each ISO-DEP card to [onCard]. Reader mode reports a card once per entry into the
 /// field, so a card left on the phone isn't read again; cards arriving while [onCard]
 /// runs are ignored.
 class CardListener with WidgetsBindingObserver {
@@ -13,6 +13,7 @@ class CardListener with WidgetsBindingObserver {
 
   var _foreground = true;
   var _nfcOn = false;
+  var _covered = false;
   var _listening = false;
   var _busy = false;
   Future<void> _pending = Future.value();
@@ -28,8 +29,18 @@ class CardListener with WidgetsBindingObserver {
 
   set nfcOn(bool on) {
     _nfcOn = on;
-    _sync(_foreground && _nfcOn);
+    _sync(_wanted);
   }
+
+  /// Whether another route, such as a sheet, covers the screen that takes cards.
+  bool get covered => _covered;
+
+  set covered(bool covered) {
+    _covered = covered;
+    _sync(_wanted);
+  }
+
+  bool get _wanted => _foreground && _nfcOn && !_covered;
 
   // `inactive` covers the notification shade, where NFC is often toggled: keep listening.
   @override
@@ -37,7 +48,7 @@ class CardListener with WidgetsBindingObserver {
     _foreground =
         state == AppLifecycleState.resumed ||
         state == AppLifecycleState.inactive;
-    _sync(_foreground && _nfcOn);
+    _sync(_wanted);
   }
 
   /// Serialized, so a quick off-on can't leave the session in the wrong state.
@@ -60,7 +71,8 @@ class CardListener with WidgetsBindingObserver {
 
   Future<void> _discovered(NfcTag tag) async {
     final IsoDepAndroid? card = IsoDepAndroid.from(tag);
-    if (_busy || card == null) return;
+    // A card found just before reader mode stops.
+    if (_busy || !_wanted || card == null) return;
     _busy = true;
     try {
       try {

@@ -10,6 +10,9 @@ import 'package:zkcard/ui/tap_screen.dart';
 import 'package:zkcard/ui/wallet.dart';
 import 'package:zkcard/wallet/store.dart';
 
+/// Tells the home page when another route covers it; `MaterialApp.navigatorObservers`.
+final homeRouteObserver = RouteObserver<ModalRoute<void>>();
+
 class HomePage extends StatefulWidget {
   const HomePage({super.key, required this.nfc, required this.keys});
 
@@ -23,7 +26,7 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with RouteAware {
   WalletStore? _store;
   late final _listener = CardListener(_onCard);
 
@@ -48,6 +51,21 @@ class _HomePageState extends State<HomePage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Subscribing twice is a no-op.
+    homeRouteObserver.subscribe(this, ModalRoute.of(context)!);
+  }
+
+  // Cards are taken only on this page, and on the tap screen to retry after a failure;
+  // not under a proof sheet or any other route.
+  @override
+  void didPushNext() => _listener.covered = _tapRoute == null;
+
+  @override
+  void didPopNext() => _listener.covered = false;
+
+  @override
   void didUpdateWidget(HomePage old) {
     super.didUpdateWidget(old);
     _listener.nfcOn = widget.nfc == NfcState.on;
@@ -55,6 +73,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    homeRouteObserver.unsubscribe(this);
     _listener.detach();
     _session.dispose();
     super.dispose();
