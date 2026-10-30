@@ -10,12 +10,14 @@ ARG JDK_IMAGE=eclipse-temurin:21.0.12_8-jdk-noble@sha256:4d271cd5e0624598cf56334
 FROM --platform=linux/amd64 ${JDK_IMAGE} AS sdk
 ENV ANDROID_HOME=/opt/android-sdk
 ADD https://dl.google.com/android/repository/commandlinetools-linux-16111833_latest.zip /tmp/cmdline-tools.zip
+# jni_flutter compiles against android-35.
 RUN apt-get update && apt-get install -y --no-install-recommends unzip \
     && echo "e025545c62a8e64c7559119566a569fb1dec5f60  /tmp/cmdline-tools.zip" | sha1sum -c \
     && unzip -q /tmp/cmdline-tools.zip -d /tmp && rm /tmp/cmdline-tools.zip \
     && mkdir -p $ANDROID_HOME/cmdline-tools && mv /tmp/cmdline-tools $ANDROID_HOME/cmdline-tools/latest \
     && yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null \
-    && $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+    && $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" \
+        "platforms;android-35" "platform-tools"
 
 FROM --platform=linux/amd64 ${RUST_IMAGE} AS native-build
 ARG ANDROID_API=24
@@ -49,7 +51,8 @@ USER builder
 ADD --chown=builder --checksum=sha256:2132e990f236f8d22e7c6314b29a191a95b10d7cbcfec9b4e2e303d996652cbb https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.47.5-stable.tar.xz /tmp/flutter.tar.xz
 RUN tar -xJf /tmp/flutter.tar.xz -C /opt && rm /tmp/flutter.tar.xz
 ENV PATH=/opt/flutter/bin:$PATH
-RUN flutter config --no-analytics --android-sdk $ANDROID_HOME && flutter precache --android
+RUN dart --disable-analytics && flutter --disable-analytics \
+    && flutter config --android-sdk $ANDROID_HOME && flutter precache --android
 ADD --chown=builder --checksum=sha256:b266d5ff6b90eada6dc3b20cb090e3731302e553a27c5d3e4df1f0d76beaff06 https://services.gradle.org/distributions/gradle-9.3.1-bin.zip /opt/gradle-9.3.1-bin.zip
 
 FROM flutter AS apk-build
