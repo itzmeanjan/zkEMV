@@ -63,10 +63,8 @@ class TapSession extends ValueNotifier<TapStatus> {
     try {
       String? challenge;
       final CardRead read = await EmvReader(transceive).read(
-        challenge: (scheme) {
-          final ({String challenge, int id, TapParams params}) c = _issue(
-            scheme,
-          );
+        challenge: (_) {
+          final ({String challenge, int id, TapParams params}) c = _issue();
           issued = c.id;
           challenge = c.challenge;
           return c.params;
@@ -152,22 +150,15 @@ class TapSession extends ValueNotifier<TapStatus> {
 
   /// The app is its own verifier for now: it issues the challenge, and the prover side
   /// reads it back as a received one.
-  static ({int id, String challenge, TapParams params}) _issue(
-    CardScheme scheme,
-  ) {
+  static ({int id, String challenge, TapParams params}) _issue() {
     final now = DateTime.now();
-    final visa = scheme == CardScheme.visaFdda;
     final Map<String, Object?> issued = Zkemv.callJson(
       'issue',
       input: {
-        'scheme': scheme.id,
         'origin': origin,
         'scope': 'verifier',
         'year': now.year,
         'month': now.month,
-        // No money moves: the amount is zero.
-        if (visa) 'amount_authorised': '000000000000',
-        if (visa) 'currency_code': '0840', // USD
       },
     );
     final challenge = issued['challenge']! as String;
@@ -175,14 +166,14 @@ class TapSession extends ValueNotifier<TapStatus> {
       'receive',
       input: {'challenge': challenge, 'origin': origin},
     );
-    Uint8List? bytes(Object? h) => h == null ? null : fromHex(h as String);
+    Uint8List bytes(String key) => fromHex(r[key]! as String);
     return (
       id: issued['id']! as int,
       challenge: challenge,
       params: TapParams(
-        nonce: bytes(r['nonce'])!,
-        amount: bytes(r['amount_authorised']),
-        currency: bytes(r['currency_code']),
+        nonce: bytes('nonce'),
+        amount: bytes('amount_authorised'),
+        currency: bytes('currency_code'),
       ),
     );
   }
@@ -210,9 +201,9 @@ class TapSession extends ValueNotifier<TapStatus> {
     return (out['nullifier'] as String?, sw.elapsed);
   };
 
-  /// `Challenge::to_bytes`: scheme tag, then the 4-byte nonce.
+  /// `Challenge::to_bytes` starts with the 4-byte nonce.
   static Uint8List _nonceOf(String challenge) =>
-      fromHex(challenge).sublist(1, 5);
+      fromHex(challenge).sublist(0, 4);
 
   /// Another tap gives an unsupported card the same answer, so it isn't offered.
   static ({String error, String? details, bool retry}) _describe(Object e) =>

@@ -7,14 +7,18 @@ typedef Transceive = Future<Uint8List> Function(Uint8List apdu);
 
 /// What the tap sends the card, from the received challenge.
 class TapParams {
-  const TapParams({required this.nonce, this.amount, this.currency});
+  const TapParams({
+    required this.nonce,
+    required this.amount,
+    required this.currency,
+  });
 
   /// `9F37`, 4 bytes.
   final Uint8List nonce;
 
-  /// Visa only: `9F02` and `5F2A`, which the card signs.
-  final Uint8List? amount;
-  final Uint8List? currency;
+  /// `9F02` and `5F2A`: fixed, zero US dollars. A Visa card signs them.
+  final Uint8List amount;
+  final Uint8List currency;
 }
 
 /// What the screen shows while the card is read.
@@ -393,7 +397,7 @@ class _Terminal {
       0x9F02 => params.amount,
       0x9F03 => const [0, 0, 0, 0, 0, 0],
       0x9F1A => const [0x08, 0x40], // United States
-      0x5F2A => params.currency ?? const [0x08, 0x40], // USD
+      0x5F2A => params.currency,
       0x95 => const [0, 0, 0, 0, 0],
       0x9A => [_bcd(now.year % 100), _bcd(now.month), _bcd(now.day)],
       0x9F21 => [_bcd(now.hour), _bcd(now.minute), _bcd(now.second)],

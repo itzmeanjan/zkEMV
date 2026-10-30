@@ -7,7 +7,7 @@
 use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, bail};
-use emv::{CaTable, Card, Challenge, MastercardDda, Proof, Received, Scheme, VisaFdda};
+use emv::{CaTable, Card, Challenge, MastercardDda, Proof, Received, Scheme, VISA_AMOUNT_AUTHORISED, VISA_CURRENCY_CODE, VisaFdda};
 use num_bigint::BigUint;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -33,15 +33,11 @@ pub(crate) fn run(r: &Request) -> Result<Value> {
         Scheme::VisaFdda => VISA_FDDA,
         Scheme::MastercardDda => MASTERCARD_DDA,
     })?;
-    let visa = scheme == Scheme::VisaFdda;
     let issued = issue_challenge(&IssueRequest {
-        scheme: r.scheme,
         origin: r.origin.clone(),
         scope: ScopeRequest::Verifier,
         year: r.year,
         month: r.month,
-        amount_authorised: visa.then_some([0, 0, 0, 0, 1, 0]),
-        currency_code: visa.then_some([0x03, 0x56]),
         disclose: Vec::new(),
     })?;
     let received = Challenge::from_bytes(&issued.to_bytes(), &r.origin)?;
@@ -52,7 +48,7 @@ pub(crate) fn run(r: &Request) -> Result<Value> {
         .context("short AID")?
         .try_into()?;
     let index = *tag(&doc, "8F")?.first().context("empty 8F")?;
-    let card = tap(&doc, &received)?;
+    let card = tap(&doc, &received, scheme)?;
     let (pk, vk) = (proving_key(scheme)?, verifying_key(scheme)?);
 
     let start = Instant::now();
@@ -90,14 +86,14 @@ fn opt_tag(doc: &Value, t: &str) -> Result<Option<Vec<u8>>> {
     elements.iter().find(|e| e["tag"] == t).map(|e| unhex(&e["value"])).transpose()
 }
 
-fn tap(doc: &Value, challenge: &Challenge<Received>) -> Result<Card> {
-    let terminal_data = match challenge.transaction() {
-        Some(t) => [&challenge.nonce()[..], &t.amount_authorised, &t.currency_code, &tag(doc, "9F69")?].concat(),
-        None => challenge.nonce().to_vec(),
+fn tap(doc: &Value, challenge: &Challenge<Received>, scheme: Scheme) -> Result<Card> {
+    let terminal_data = match scheme {
+        Scheme::VisaFdda => [&challenge.nonce()[..], &VISA_AMOUNT_AUTHORISED, &VISA_CURRENCY_CODE, &tag(doc, "9F69")?].concat(),
+        Scheme::MastercardDda => challenge.nonce().to_vec(),
     };
     let sdad = resign(&doc["testIccKey"], &tag(doc, "9F4B")?, &terminal_data)?;
     let exponent = |t| tag(doc, t)?.first().copied().context("empty exponent");
-    Ok(match challenge.scheme() {
+    Ok(match scheme {
         Scheme::VisaFdda => Card::VisaFdda(VisaFdda {
             issuer_pubkey_cert: tag(doc, "90")?,
             issuer_pubkey_exponent: exponent("9F32")?,

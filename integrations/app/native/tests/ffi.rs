@@ -54,14 +54,14 @@ fn setup() {
     });
 }
 
-fn issue_visa() -> Value {
-    issue_visa_disclosing(&json!([]))
+fn issue() -> Value {
+    issue_disclosing(&json!([]))
 }
 
-fn issue_visa_disclosing(disclose: &Value) -> Value {
+fn issue_disclosing(disclose: &Value) -> Value {
     call_json(
         "issue",
-        &json!({ "scheme": "visa_fdda", "origin": "zkemv.test", "scope": "verifier", "year": 2026, "month": 9, "amount_authorised": "000000000100", "currency_code": "0356", "disclose": disclose }),
+        &json!({ "origin": "zkemv.test", "scope": "verifier", "year": 2026, "month": 9, "disclose": disclose }),
         &[],
     )
     .unwrap()
@@ -85,12 +85,11 @@ fn self_test_proves_and_verifies_each_scheme() {
 #[test]
 fn receive_returns_what_the_tap_sends() {
     setup();
-    let issued = issue_visa();
+    let issued = issue();
     let received = call_json("receive", &json!({ "challenge": issued["challenge"], "origin": "zkemv.test" }), &[]).unwrap();
-    assert_eq!(received["scheme"], "visa_fdda");
     assert_eq!(received["nonce"].as_str().unwrap().len(), 8);
-    assert_eq!(received["amount_authorised"], "000000000100");
-    assert_eq!(received["currency_code"], "0356");
+    assert_eq!(received["amount_authorised"], "000000000000");
+    assert_eq!(received["currency_code"], "0840");
     assert_eq!((received["year"].as_u64(), received["month"].as_u64()), (Some(2026), Some(9)));
     assert_eq!(received["disclose"], json!([]));
 }
@@ -98,7 +97,7 @@ fn receive_returns_what_the_tap_sends() {
 #[test]
 fn receive_lists_the_bin_attributes_asked_for() {
     setup();
-    let issued = issue_visa_disclosing(&json!(["commercial", "country"]));
+    let issued = issue_disclosing(&json!(["commercial", "country"]));
     let received = call_json("receive", &json!({ "challenge": issued["challenge"], "origin": "zkemv.test" }), &[]).unwrap();
     assert_eq!(received["disclose"], json!(["country", "commercial"]));
 }
@@ -106,7 +105,7 @@ fn receive_lists_the_bin_attributes_asked_for() {
 #[test]
 fn forget_drops_the_issued_challenge() {
     setup();
-    let id = issue_visa()["id"].clone();
+    let id = issue()["id"].clone();
     call_json("forget", &json!({ "id": id }), &[]).unwrap();
     let err = call_json("verify", &json!({ "id": id, "rid": "a000000003", "index": 9 }), &[]).unwrap_err();
     assert!(err.contains("no issued challenge"), "{err}");
@@ -115,7 +114,7 @@ fn forget_drops_the_issued_challenge() {
 #[test]
 fn prove_rejects_a_ca_key_outside_the_table() {
     setup();
-    let issued = issue_visa();
+    let issued = issue();
     let card = json!({
         "scheme": "visa_fdda",
         "issuer_pubkey_cert": "",
@@ -135,7 +134,7 @@ fn prove_rejects_a_ca_key_outside_the_table() {
 #[test]
 fn check_ca_accepts_only_keys_in_the_table() {
     setup();
-    let challenge = issue_visa()["challenge"].clone();
+    let challenge = issue()["challenge"].clone();
     let check = |index: u8| {
         call_json(
             "check_ca",
@@ -152,16 +151,7 @@ fn rejects_malformed_calls() {
     for (method, input, expected) in [
         ("nope", Value::Null, "unknown method"),
         ("issue", Value::Null, "malformed request"),
-        (
-            "issue",
-            json!({ "scheme": "visa_fdda", "origin": "o", "scope": "verifier", "year": 2026, "month": 9 }),
-            "needs amount_authorised and currency_code",
-        ),
-        (
-            "issue",
-            json!({ "scheme": "mastercard_dda", "origin": "o", "scope": "verifier", "year": 2026, "month": 13 }),
-            "not a month",
-        ),
+        ("issue", json!({ "origin": "o", "scope": "verifier", "year": 2026, "month": 13 }), "not a month"),
         ("receive", json!({ "challenge": "ff", "origin": "o" }), "malformed challenge"),
     ] {
         let err = call(method, &input, &[]).unwrap_err();

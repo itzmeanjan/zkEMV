@@ -6,8 +6,8 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Context, Result, anyhow, bail};
 use emv::{
-    BinTable, CaTable, Card, CardType, Challenge, Disclosed, Disclosure, Issued, MastercardDda, Proof, ProvingKey, Scheme, Scope, Transaction, VerifyingKey,
-    VisaFdda, YearMonth,
+    BinTable, CaTable, Card, CardType, Challenge, Disclosed, Disclosure, Issued, MastercardDda, Proof, ProvingKey, Scheme, Scope, VISA_AMOUNT_AUTHORISED,
+    VISA_CURRENCY_CODE, VerifyingKey, VisaFdda, YearMonth,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -191,39 +191,17 @@ impl From<ScopeRequest> for Scope {
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct IssueRequest {
-    pub(crate) scheme: SchemeName,
     pub(crate) origin: String,
     pub(crate) scope: ScopeRequest,
     pub(crate) year: u16,
     pub(crate) month: u8,
-    /// Visa only: `9F02`, 6 bytes.
-    #[serde(default, with = "hex_opt")]
-    pub(crate) amount_authorised: Option<[u8; 6]>,
-    /// Visa only: `5F2A`, 2 bytes.
-    #[serde(default, with = "hex_opt")]
-    pub(crate) currency_code: Option<[u8; 2]>,
     /// BIN table attributes to ask for, under the loaded BIN table's root. None if absent.
     #[serde(default)]
     pub(crate) disclose: Vec<AttributeName>,
 }
 
 pub(crate) fn issue_challenge(r: &IssueRequest) -> Result<Challenge<Issued>> {
-    let today = YearMonth::new(r.year, r.month)?;
-    let scope = r.scope.into();
-    let challenge = match (Scheme::from(r.scheme), r.amount_authorised, r.currency_code) {
-        (Scheme::VisaFdda, Some(amount_authorised), Some(currency_code)) => Challenge::visa_fdda(
-            &r.origin,
-            scope,
-            today,
-            Transaction {
-                amount_authorised,
-                currency_code,
-            },
-        )?,
-        (Scheme::VisaFdda, _, _) => bail!("visa_fdda needs amount_authorised and currency_code"),
-        (Scheme::MastercardDda, None, None) => Challenge::mastercard_dda(&r.origin, scope, today)?,
-        (Scheme::MastercardDda, _, _) => bail!("mastercard_dda takes no amount_authorised or currency_code"),
-    };
+    let challenge = Challenge::issue(&r.origin, r.scope.into(), YearMonth::new(r.year, r.month)?)?;
     let disclosure = disclosure_of(&r.disclose);
     Ok(if disclosure.is_empty() {
         challenge
@@ -260,17 +238,16 @@ struct ReceiveRequest {
     origin: String,
 }
 
-/// The prover's view of a challenge: what the tap must send the card.
+/// The prover's view of a challenge: what the tap must send the card. A Visa card also gets
+/// the fixed amount and currency.
 fn receive(r: &ReceiveRequest) -> Result<serde_json::Value> {
     let c = Challenge::from_bytes(&r.challenge, &r.origin)?;
-    let transaction = c.transaction();
     Ok(json!({
-        "scheme": SchemeName::from(c.scheme()),
         "nonce": const_hex::encode(c.nonce()),
         "year": c.today().year(),
         "month": c.today().month(),
-        "amount_authorised": transaction.map(|t| const_hex::encode(t.amount_authorised)),
-        "currency_code": transaction.map(|t| const_hex::encode(t.currency_code)),
+        "amount_authorised": const_hex::encode(VISA_AMOUNT_AUTHORISED),
+        "currency_code": const_hex::encode(VISA_CURRENCY_CODE),
         "disclose": names_of(c.disclosure()),
     }))
 }
@@ -386,7 +363,7 @@ fn prove(r: ProveRequest) -> Result<Vec<u8>> {
     let ca = ca_table()?.lookup(&challenge, r.rid, r.index)?;
     let card = Card::from(r.card);
     let bins = state().bins.clone();
-    Ok(proving_key(challenge.scheme())?.prove(&challenge, &ca, &card, bins.as_deref())?.to_bytes()?)
+    Ok(proving_key(ca.scheme())?.prove(&challenge, &ca, &card, bins.as_deref())?.to_bytes()?)
 }
 
 #[derive(Debug, Deserialize)]
@@ -401,7 +378,7 @@ struct VerifyRequest {
 fn verify(r: &VerifyRequest, proof: &[u8]) -> Result<serde_json::Value> {
     let challenge = state().issued.remove(&r.id).ok_or_else(|| anyhow!("no issued challenge {}", r.id))?;
     let ca = ca_table()?.lookup(&challenge, r.rid, r.index)?;
-    let verified = verifying_key(challenge.scheme())?.verify(challenge, &ca, &Proof::from_bytes(proof)?)?;
+    let verified = verifying_key(ca.scheme())?.verify(challenge, &ca, &Proof::from_bytes(proof)?)?;
     Ok(verified_json(&verified))
 }
 
@@ -419,16 +396,5 @@ mod hex_array {
     pub(crate) fn deserialize<'de, D: Deserializer<'de>, const N: usize>(d: D) -> Result<[u8; N], D::Error> {
         let s = <&str>::deserialize(d)?;
         const_hex::decode_to_array(s).map_err(Error::custom)
-    }
-}
-
-mod hex_opt {
-    use serde::{Deserialize, Deserializer, de::Error};
-
-    pub(crate) fn deserialize<'de, D: Deserializer<'de>, const N: usize>(d: D) -> Result<Option<[u8; N]>, D::Error> {
-        Option::<&str>::deserialize(d)?
-            .map(const_hex::decode_to_array)
-            .transpose()
-            .map_err(Error::custom)
     }
 }
