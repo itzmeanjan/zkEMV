@@ -1,6 +1,8 @@
 # check=skip=FromPlatformFlagConstDisallowed
 # Builds the zkCard APK for arm64 Android target:
-#   docker build -f Dockerfile.app --build-arg BUILD_MODE=release --output <dir> .
+#   docker build -f Dockerfile.app --build-arg BUILD_MODE=release \
+#     --secret id=zkcard_keystore,src=<keystore.p12> --secret id=zkcard_keystore_password,src=<password file> \
+#     --output <dir> .
 
 ARG RUST_IMAGE=rust:1.98.0-slim-trixie@sha256:17d1ba895198f9934c6314ec5346a0d5115372f3243390c3d731e242f35c2f27
 ARG JDK_IMAGE=eclipse-temurin:21.0.12_8-jdk-noble@sha256:4d271cd5e0624598cf563342f47281b09cb364bc13acbbd7251f49f83470018d
@@ -51,7 +53,6 @@ RUN flutter config --no-analytics --android-sdk $ANDROID_HOME && flutter precach
 ADD --chown=builder --checksum=sha256:b266d5ff6b90eada6dc3b20cb090e3731302e553a27c5d3e4df1f0d76beaff06 https://services.gradle.org/distributions/gradle-9.3.1-bin.zip /opt/gradle-9.3.1-bin.zip
 
 FROM flutter AS apk-build
-# The Gradle daemon would outlive the build step.
 ENV GRADLE_OPTS=-Dorg.gradle.daemon=false
 WORKDIR /zkemv/app
 COPY --chown=builder app/pubspec.yaml app/pubspec.lock ./
@@ -64,13 +65,14 @@ RUN grep -Fqx 'distributionUrl=https\://services.gradle.org/distributions/gradle
     && sed -i 's|^distributionUrl=.*|distributionUrl=file\\:///opt/gradle-9.3.1-bin.zip|' android/gradle/wrapper/gradle-wrapper.properties
 COPY --chown=builder --from=native /libzkemv.so android/app/src/main/jniLibs/arm64-v8a/
 ARG BUILD_MODE=release
-# Kept between builds: Gradle's home (the unpacked distribution, Maven libraries), Flutter's
-# Gradle plugin compiled from the SDK's source, the project's Gradle state and the build outputs.
-RUN --mount=type=cache,target=/home/builder/.gradle,sharing=locked,uid=${BUILDER_UID} \
+RUN --mount=type=secret,id=zkcard_keystore,required=true,uid=${BUILDER_UID} \
+    --mount=type=secret,id=zkcard_keystore_password,required=true,uid=${BUILDER_UID} \
+    --mount=type=cache,target=/home/builder/.gradle,sharing=locked,uid=${BUILDER_UID} \
     --mount=type=cache,target=/opt/flutter/packages/flutter_tools/gradle/build,sharing=locked,uid=${BUILDER_UID} \
     --mount=type=cache,target=/opt/flutter/packages/flutter_tools/gradle/.gradle,sharing=locked,uid=${BUILDER_UID} \
     --mount=type=cache,target=/zkemv/app/android/.gradle,sharing=locked,uid=${BUILDER_UID} \
     --mount=type=cache,target=/zkemv/app/build,sharing=locked,uid=${BUILDER_UID} \
+    ZKCARD_KEYSTORE=/run/secrets/zkcard_keystore ZKCARD_KEYSTORE_PASSWORD_FILE=/run/secrets/zkcard_keystore_password \
     flutter build apk --${BUILD_MODE} --target-platform android-arm64 \
     && cp build/app/outputs/flutter-apk/app-${BUILD_MODE}.apk /zkemv/
 

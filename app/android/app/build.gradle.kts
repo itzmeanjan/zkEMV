@@ -22,10 +22,36 @@ android {
         versionName = flutter.versionName
     }
 
-    buildTypes {
-        release {
-            // Debug keys until there is a release signing config.
-            signingConfig = signingConfigs.getByName("debug")
+    // A fixed key, so that a new APK installs over the old one and keeps the app's data.
+    signingConfigs {
+        val keystore = System.getenv("ZKCARD_KEYSTORE")?.let(::file)
+        val passwordFile = System.getenv("ZKCARD_KEYSTORE_PASSWORD_FILE")?.let(::file)
+        if (keystore == null || passwordFile == null || !keystore.isFile || !passwordFile.isFile) {
+            throw GradleException(
+                "Every build is signed by the app's key: set ZKCARD_KEYSTORE and " +
+                    "ZKCARD_KEYSTORE_PASSWORD_FILE to its keystore and password file",
+            )
+        }
+        create("zkcard") {
+            storeFile = keystore
+            storeType = "PKCS12"
+            storePassword = passwordFile.readText().trim()
+            keyAlias = "zkcard"
+            // keytool's PKCS12 keystores share one password with their keys.
+            keyPassword = storePassword
+        }
+    }
+
+    // `all`, not `forEach`: Flutter adds its profile build type later.
+    buildTypes.all {
+        signingConfig = signingConfigs.getByName("zkcard")
+    }
+}
+
+afterEvaluate {
+    android.buildTypes.forEach {
+        if (it.signingConfig?.name != "zkcard") {
+            throw GradleException("Build type ${it.name} is not signed by the app's key")
         }
     }
 }

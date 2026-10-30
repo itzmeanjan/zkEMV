@@ -10,6 +10,9 @@ APP_DIR      := app
 NATIVE_DIR   := $(APP_DIR)/native
 APP_ASSETS   := $(APP_DIR)/assets/generated
 APK_DIR      := $(APP_DIR)/build/docker
+APP_KEYSTORE          ?= $(APP_DIR)/signing/zkcard.p12
+APP_KEYSTORE_PASSWORD ?= $(APP_KEYSTORE).password
+APP_SIGNING           := --secret id=zkcard_keystore,src=$(APP_KEYSTORE) --secret id=zkcard_keystore_password,src=$(APP_KEYSTORE_PASSWORD)
 
 .PHONY: help
 help: ## Shows the help menu
@@ -63,13 +66,25 @@ app-keys: ## Prepares app assets
 	cd $(NATIVE_DIR) && cargo run --locked --release --bin prepare-keys -- ../assets/generated/keys $(foreach c,$(CIRCUITS),../../$(CIRCUITS_DIR)/target/$(c).json)
 	cp $(DATA_DIR)/certificate-authority-public-keys.json $(DATA_DIR)/bin-table.json $(APP_ASSETS)/
 
+.PHONY: app-signing-key
+app-signing-key: ## Generates the app's signing key
+	@test ! -e $(APP_KEYSTORE) || { echo "$(APP_KEYSTORE) exists; refusing to replace it"; exit 1; }
+	umask 077 && mkdir -p $(dir $(APP_KEYSTORE)) && od -An -vtx1 -N32 /dev/urandom | tr -d ' \n' > $(APP_KEYSTORE_PASSWORD) \
+		&& keytool -genkeypair -keystore $(APP_KEYSTORE) -storetype PKCS12 -storepass:file $(APP_KEYSTORE_PASSWORD) \
+			-alias zkcard -keyalg EC -groupname secp256r1 -validity 10000 -dname CN=zkCard
+	keytool -list -keystore $(APP_KEYSTORE) -storepass:file $(APP_KEYSTORE_PASSWORD) -alias zkcard
+
+.PHONY: app-signing-check
+app-signing-check:
+	@test -f $(APP_KEYSTORE) -a -f $(APP_KEYSTORE_PASSWORD) || { echo "No signing key at $(APP_KEYSTORE): run make app-signing-key, or set APP_KEYSTORE and APP_KEYSTORE_PASSWORD"; exit 1; }
+
 .PHONY: app-debug
-app-debug: app-keys ## Builds the app's debug APK in Docker
-	docker build -f Dockerfile.app --build-arg BUILD_MODE=debug --output $(APK_DIR) .
+app-debug: app-signing-check app-keys ## Builds the app's debug APK in Docker
+	docker build -f Dockerfile.app --build-arg BUILD_MODE=debug $(APP_SIGNING) --output $(APK_DIR) .
 
 .PHONY: app-release
-app-release: app-keys ## Builds the app's release APK in Docker
-	docker build -f Dockerfile.app --build-arg BUILD_MODE=release --output $(APK_DIR) .
+app-release: app-signing-check app-keys ## Builds the app's release APK in Docker
+	docker build -f Dockerfile.app --build-arg BUILD_MODE=release $(APP_SIGNING) --output $(APK_DIR) .
 
 .PHONY: app-install-debug
 app-install-debug: app-debug ## Installs the app's debug APK on device

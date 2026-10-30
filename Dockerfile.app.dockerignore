@@ -9,3 +9,5 @@ app/android/gradlew
 app/android/gradlew.bat
 app/android/gradle/wrapper/gradle-wrapper.jar
 app/android/app/src/main/jniLibs
+# The app signing key reaches build environment only as a secret.
+app/signing
