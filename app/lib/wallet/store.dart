@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
-import 'model.dart';
+import 'package:zkcard/wallet/model.dart';
 
 /// The wallet, in app-private storage: `wallet/index.json` holds the cards and proof
 /// records, `wallet/proofs/<id>.proof` each proof's bytes. Every write goes to a temporary
@@ -24,7 +24,7 @@ class WalletStore extends ChangeNotifier {
     );
     await Directory('${dir.path}/proofs').create(recursive: true);
     final index = File('${dir.path}/index.json');
-    if (!await index.exists()) return WalletStore._(dir, [], []);
+    if (!index.existsSync()) return WalletStore._(dir, [], []);
     final j = jsonDecode(await index.readAsString()) as Map<String, Object?>;
     if (j['version'] != _version) {
       throw FormatException('wallet index version ${j['version']}');
@@ -54,8 +54,11 @@ class WalletStore extends ChangeNotifier {
   /// Adds `proof`, and `card` if the wallet doesn't hold it yet.
   Future<void> add(WalletCard card, ProofRecord proof, Uint8List bytes) async {
     await _write(_proofFile(proof.id), bytes);
-    final cards = [..._cards, if (!_cards.any((c) => c.id == card.id)) card];
-    final proofs = [..._proofs, proof];
+    final List<WalletCard> cards = [
+      ..._cards,
+      if (!_cards.any((c) => c.id == card.id)) card,
+    ];
+    final List<ProofRecord> proofs = [..._proofs, proof];
     await _writeIndex(cards, proofs);
     _cards
       ..clear()

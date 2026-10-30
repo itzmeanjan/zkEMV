@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
-
-import '../wallet/model.dart';
-import '../wallet/store.dart';
-import 'tap_screen.dart';
+import 'package:zkcard/ui/tap_screen.dart';
+import 'package:zkcard/wallet/model.dart';
+import 'package:zkcard/wallet/store.dart';
 
 /// Slides up a sheet over the home screen listing [card]'s proofs, newest first. Follows
 /// [store], so a proof added while the sheet is open shows up in it.
@@ -44,9 +43,9 @@ class _ProofList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final ThemeData theme = Theme.of(context);
     const figures = TextStyle(fontFeatures: [FontFeature.tabularFigures()]);
-    final n = proofs.length;
+    final int n = proofs.length;
     return ListView.builder(
       controller: scroll,
       itemCount: n + 1,
@@ -71,7 +70,7 @@ class _ProofList extends StatelessWidget {
             ),
           );
         }
-        final p = proofs[i - 1];
+        final ProofRecord p = proofs[i - 1];
         return ListTile(
           contentPadding: const EdgeInsets.symmetric(horizontal: 24),
           leading: const Icon(Icons.verified_outlined),
@@ -89,9 +88,9 @@ class _ProofList extends StatelessWidget {
   }
 
   static String _when(BuildContext context, DateTime t) {
-    final local = t.toLocal();
-    final l10n = MaterialLocalizations.of(context);
-    final time = l10n.formatTimeOfDay(
+    final DateTime local = t.toLocal();
+    final MaterialLocalizations l10n = MaterialLocalizations.of(context);
+    final String time = l10n.formatTimeOfDay(
       TimeOfDay.fromDateTime(local),
       alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
     );

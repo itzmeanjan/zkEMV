@@ -1,8 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import '../emv/reader.dart';
-import '../tap/tap_session.dart';
+import 'package:zkcard/emv/reader.dart';
+import 'package:zkcard/tap/tap_session.dart';
 
 /// Covers the home screen while a card is read and proved. Follows [session], which the
 /// home page replaces when the card is tapped again after a failure.
@@ -30,10 +30,10 @@ class _TapView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final name = _name(status.identity);
-    final (color, title, hint) = switch (status.phase) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme colors = theme.colorScheme;
+    final String? name = _name(status.identity);
+    final (Color color, String title, String hint) = switch (status.phase) {
       TapPhase.reading => (
         colors.primary,
         'Adding card',
@@ -143,10 +143,10 @@ class _TapView extends StatelessWidget {
 
 /// "0.7 seconds", "12 seconds", "1 min 5 s".
 String humanDuration(Duration d) {
-  final s = d.inMicroseconds / Duration.microsecondsPerSecond;
+  final double s = d.inMicroseconds / Duration.microsecondsPerSecond;
   if (s < 10) return '${s.toStringAsFixed(1)} seconds';
   if (s < 60) return '${s.round()} seconds';
-  final rest = d.inSeconds % 60;
+  final int rest = d.inSeconds % 60;
   return rest == 0 ? '${d.inMinutes} min' : '${d.inMinutes} min $rest s';
 }
 
@@ -191,15 +191,15 @@ class _WavesPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final center = size.center(Offset.zero);
-    final outer = size.longestSide * 0.6;
+    final Offset center = size.center(Offset.zero);
+    final double outer = size.longestSide * 0.6;
     canvas.drawCircle(
       center,
       _inner,
       Paint()..color = color.withValues(alpha: 0.14),
     );
     for (var i = 0; i < _rings; i++) {
-      final t = (progress.value + i / _rings) % 1;
+      final double t = (progress.value + i / _rings) % 1;
       canvas.drawCircle(
         center,
         _inner + (outer - _inner) * t,

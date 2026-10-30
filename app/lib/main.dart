@@ -2,15 +2,15 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import 'nfc_state.dart';
-import 'prover.dart';
-import 'ui/home_page.dart';
+import 'package:zkcard/nfc_state.dart';
+import 'package:zkcard/prover.dart';
+import 'package:zkcard/ui/home_page.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   // Loaded from the start, so the first tap doesn't wait. A failure surfaces when a tap
   // awaits the keys.
-  final keys = Prover.load()..ignore();
+  final Future<void> keys = Prover.load()..ignore();
   runApp(ZkCardApp(keys: keys));
 }
 
@@ -35,7 +35,7 @@ class _ZkCardAppState extends State<ZkCardApp> {
 
   @override
   void dispose() {
-    _sub.cancel();
+    unawaited(_sub.cancel());
     super.dispose();
   }
 
@@ -52,7 +52,7 @@ class _ZkCardAppState extends State<ZkCardApp> {
 /// Light green while NFC is on, light red while it is off or missing.
 ThemeData _theme(NfcState? nfc, Brightness brightness) {
   final light = brightness == Brightness.light;
-  final (seed, background) = switch (nfc) {
+  final (MaterialColor seed, Color? background) = switch (nfc) {
     null => (Colors.indigo, null),
     NfcState.on => (
       Colors.green,

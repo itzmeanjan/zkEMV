@@ -3,11 +3,11 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
-import '../prover.dart';
-import '../wallet/model.dart';
+import 'package:zkcard/prover.dart';
+import 'package:zkcard/wallet/model.dart';
 
 /// ISO/IEC 7810 ID-1: 85.60 × 53.98 mm.
-const cardAspectRatio = 85.60 / 53.98;
+const double cardAspectRatio = 85.60 / 53.98;
 
 const _leather = Color(0xFF4E342E);
 const _pocketTop = Color(0xFF795548);
@@ -44,15 +44,15 @@ class _EmptyWalletState extends State<EmptyWallet>
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
-      final width = min(constraints.maxWidth, 360.0);
-      final cardWidth = width * 0.82;
-      final cardHeight = cardWidth / cardAspectRatio;
-      final pocketHeight = cardHeight * 0.72;
-      final bodyHeight = pocketHeight + 28;
-      final walletHeight = pocketHeight + cardHeight * 0.62;
-      final pocketTop = walletHeight - pocketHeight;
-      final lowered = pocketTop + 12;
-      final raised = pocketTop - cardHeight * 0.55;
+      final double width = min(constraints.maxWidth, 360.0);
+      final double cardWidth = width * 0.82;
+      final double cardHeight = cardWidth / cardAspectRatio;
+      final double pocketHeight = cardHeight * 0.72;
+      final double bodyHeight = pocketHeight + 28;
+      final double walletHeight = pocketHeight + cardHeight * 0.62;
+      final double pocketTop = walletHeight - pocketHeight;
+      final double lowered = pocketTop + 12;
+      final double raised = pocketTop - cardHeight * 0.55;
 
       return SizedBox(
         width: width,
@@ -114,16 +114,16 @@ class Wallet extends StatelessWidget {
     if (cards.isEmpty) return const EmptyWallet();
     return LayoutBuilder(
       builder: (context, constraints) {
-        final width = min(constraints.maxWidth, 360.0);
-        final cardWidth = width * 0.82;
-        final cardHeight = cardWidth / cardAspectRatio;
-        final pocketHeight = cardHeight * 0.72;
-        final n = cards.length;
+        final double width = min(constraints.maxWidth, 360.0);
+        final double cardWidth = width * 0.82;
+        final double cardHeight = cardWidth / cardAspectRatio;
+        final double pocketHeight = cardHeight * 0.72;
+        final int n = cards.length;
         // Each card behind shows a strip with its brand and last four digits.
-        final step = n == 1 ? 0.0 : min(44.0, 220.0 / (n - 1));
-        final frontShown = cardHeight * 0.5;
-        final height = pocketHeight + frontShown + step * (n - 1) + 8;
-        final pocketTop = height - pocketHeight;
+        final double step = n == 1 ? 0.0 : min(44.0, 220.0 / (n - 1));
+        final double frontShown = cardHeight * 0.5;
+        final double height = pocketHeight + frontShown + step * (n - 1) + 8;
+        final double pocketTop = height - pocketHeight;
 
         return SizedBox(
           width: width,
@@ -233,11 +233,11 @@ class CardFace extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = switch (card.scheme) {
+    final List<List<Color>> palette = switch (card.scheme) {
       CardScheme.visaFdda => _visa,
       CardScheme.mastercardDda => _mastercard,
     };
-    final colors =
+    final List<Color> colors =
         palette[int.parse(card.id.substring(0, 8), radix: 16) % palette.length];
     const text = TextStyle(color: Colors.white, fontWeight: FontWeight.w600);
     return DecoratedBox(
@@ -303,7 +303,7 @@ class _PlaceholderCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = Theme.of(context).colorScheme.primary;
+    final Color color = Theme.of(context).colorScheme.primary;
     return CustomPaint(
       painter: _DashedCardPainter(color),
       child: Padding(
@@ -405,7 +405,7 @@ void _dash(
   required double dash,
   required double gap,
 }) {
-  for (final metric in path.computeMetrics()) {
+  for (final PathMetric metric in path.computeMetrics()) {
     for (var d = 0.0; d < metric.length; d += dash + gap) {
       canvas.drawPath(metric.extractPath(d, d + dash), paint);
     }

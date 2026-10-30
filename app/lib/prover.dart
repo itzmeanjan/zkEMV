@@ -2,7 +2,7 @@ import 'dart:isolate';
 
 import 'package:flutter/services.dart';
 
-import 'native/zkemv.dart';
+import 'package:zkcard/native/zkemv.dart';
 
 enum CardScheme {
   visaFdda('visa_fdda', 'Visa', 'Visa fDDA'),

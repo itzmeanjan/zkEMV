@@ -49,22 +49,24 @@ class ZkemvException implements Exception {
 /// issued challenges) is process-wide, shared by all isolates.
 abstract final class Zkemv {
   static final _lib = DynamicLibrary.open('libzkemv.so');
-  static final _call = _lib.lookupFunction<_CallNative, _Call>('zkemv_call');
-  static final _free = _lib
+  static final _Call _call = _lib.lookupFunction<_CallNative, _Call>(
+    'zkemv_call',
+  );
+  static final void Function(_Bytes) _free = _lib
       .lookupFunction<Void Function(_Bytes), void Function(_Bytes)>(
         'zkemv_free',
       );
 
   /// Runs `method` on the JSON `input` and the `blob`; returns the raw output.
   static Uint8List call(String method, {Object? input, Uint8List? blob}) {
-    final args = [
+    final List<Uint8List> args = [
       utf8.encode(method),
-      input == null ? Uint8List(0) : utf8.encode(jsonEncode(input)),
+      if (input == null) Uint8List(0) else utf8.encode(jsonEncode(input)),
       blob ?? Uint8List(0),
     ];
-    final ptrs = [for (final a in args) _copyIn(a)];
+    final List<Pointer<Uint8>> ptrs = [for (final a in args) _copyIn(a)];
     try {
-      final result = _call(
+      final _Result result = _call(
         ptrs[0],
         args[0].length,
         ptrs[1],
@@ -93,7 +95,7 @@ abstract final class Zkemv {
           as Map<String, Object?>;
 
   static Pointer<Uint8> _copyIn(Uint8List bytes) {
-    final ptr = calloc<Uint8>(bytes.isEmpty ? 1 : bytes.length);
+    final Pointer<Uint8> ptr = calloc<Uint8>(bytes.isEmpty ? 1 : bytes.length);
     ptr.asTypedList(bytes.length).setAll(0, bytes);
     return ptr;
   }

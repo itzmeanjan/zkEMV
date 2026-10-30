@@ -24,6 +24,8 @@ class CardListener with WidgetsBindingObserver {
     _sync(false);
   }
 
+  bool get nfcOn => _nfcOn;
+
   set nfcOn(bool on) {
     _nfcOn = on;
     _sync(_foreground && _nfcOn);
@@ -51,19 +53,19 @@ class CardListener with WidgetsBindingObserver {
         await NfcManager.instance.stopSession();
       }
       _listening = listen;
-    } catch (_) {
+    } on Exception {
       // NFC went away in between; the next state change retries.
     }
   });
 
   Future<void> _discovered(NfcTag tag) async {
-    final card = IsoDepAndroid.from(tag);
+    final IsoDepAndroid? card = IsoDepAndroid.from(tag);
     if (_busy || card == null) return;
     _busy = true;
     try {
       try {
         await card.setTimeout(5000);
-      } catch (_) {
+      } on Exception {
         // Optional; some devices refuse.
       }
       await onCard(card);

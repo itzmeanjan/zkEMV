@@ -1,4 +1,4 @@
-import '../prover.dart';
+import 'package:zkcard/prover.dart';
 
 /// A card in the wallet. Holds no card data but the PAN's last four digits, for display.
 class WalletCard {

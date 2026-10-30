@@ -11,7 +11,7 @@ class Tlv {
 
   Iterable<Tlv> walk() sync* {
     yield this;
-    for (final c in children) {
+    for (final Tlv c in children) {
       yield* c.walk();
     }
   }
@@ -28,7 +28,7 @@ List<Tlv> parseTlv(Uint8List data) {
       continue;
     }
     final tagStart = i;
-    final first = data[i++];
+    final int first = data[i++];
     if (first & 0x1F == 0x1F) {
       while (i < data.length && data[i++] & 0x80 != 0) {}
     }
@@ -38,10 +38,10 @@ List<Tlv> parseTlv(Uint8List data) {
       tag = (tag << 8) | data[k];
     }
 
-    var len = data[i++];
+    int len = data[i++];
     if (len == 0x80) break; // indefinite length: not used in EMV
     if (len > 0x80) {
-      final n = len & 0x7F;
+      final int n = len & 0x7F;
       len = 0;
       for (var k = 0; k < n && i < data.length; k++) {
         len = (len << 8) | data[i++];
@@ -58,7 +58,7 @@ List<Tlv> parseTlv(Uint8List data) {
 /// The first node with [tag] anywhere in [nodes], depth first.
 Tlv? findTag(Iterable<Tlv> nodes, int tag) {
   for (final n in nodes) {
-    for (final m in n.walk()) {
+    for (final Tlv m in n.walk()) {
       if (m.tag == tag) return m;
     }
   }
@@ -71,7 +71,7 @@ List<({int tag, int length})> parseDol(Uint8List dol) {
   var i = 0;
   while (i < dol.length) {
     final tagStart = i;
-    final first = dol[i++];
+    final int first = dol[i++];
     if (first & 0x1F == 0x1F) {
       while (i < dol.length && dol[i++] & 0x80 != 0) {}
     }

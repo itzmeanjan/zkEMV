@@ -1,14 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-
 import 'package:nfc_manager/nfc_manager_android.dart';
-
-import '../nfc_state.dart';
-import '../tap/card_listener.dart';
-import '../tap/tap_session.dart';
-import '../wallet/store.dart';
-import 'proof_history.dart';
-import 'tap_screen.dart';
-import 'wallet.dart';
+import 'package:zkcard/nfc_state.dart';
+import 'package:zkcard/tap/card_listener.dart';
+import 'package:zkcard/tap/tap_session.dart';
+import 'package:zkcard/ui/proof_history.dart';
+import 'package:zkcard/ui/tap_screen.dart';
+import 'package:zkcard/ui/wallet.dart';
+import 'package:zkcard/wallet/store.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key, required this.nfc, required this.keys});
@@ -37,9 +37,11 @@ class _HomePageState extends State<HomePage> {
     _listener
       ..attach()
       ..nfcOn = widget.nfc == NfcState.on;
-    WalletStore.open().then((store) {
-      if (mounted) setState(() => _store = store);
-    });
+    unawaited(
+      WalletStore.open().then((store) {
+        if (mounted) setState(() => _store = store);
+      }),
+    );
   }
 
   @override
@@ -56,7 +58,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _onCard(IsoDepAndroid card) async {
-    final store = _store;
+    final WalletStore? store = _store;
     if (store == null || !mounted) return;
     final session = TapSession(store: store, keys: widget.keys);
     _session.value = session;
@@ -67,12 +69,14 @@ class _HomePageState extends State<HomePage> {
             FadeTransition(opacity: animation, child: child),
       );
       _tapRoute = route;
-      Navigator.of(context).push(route).whenComplete(() => _tapRoute = null);
+      unawaited(
+        Navigator.of(context).push(route).whenComplete(() => _tapRoute = null),
+      );
     }
     await session.run(card.transceive);
     if (session.value.phase == TapPhase.done) {
       await Future<void>.delayed(const Duration(seconds: 2));
-      final route = _tapRoute;
+      final Route<void>? route = _tapRoute;
       if (mounted && route != null && route.isCurrent) {
         Navigator.of(context).pop();
       }
@@ -81,8 +85,8 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final store = _store;
+    final ThemeData theme = Theme.of(context);
+    final WalletStore? store = _store;
     return Scaffold(
       appBar: AppBar(title: const Text('zkCard')),
       // The wallet sits low, within reach of a thumb.
@@ -144,7 +148,7 @@ class _Banner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const foreground = Colors.white;
+    const Color foreground = Colors.white;
     // The system gesture area below stays the page's colour; the strip only fits the text.
     return SafeArea(
       top: false,

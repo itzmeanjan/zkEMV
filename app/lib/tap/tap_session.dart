@@ -3,12 +3,12 @@ import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-import '../emv/reader.dart';
-import '../emv/tlv.dart';
-import '../native/zkemv.dart';
-import '../prover.dart';
-import '../wallet/model.dart';
-import '../wallet/store.dart';
+import 'package:zkcard/emv/reader.dart';
+import 'package:zkcard/emv/tlv.dart';
+import 'package:zkcard/native/zkemv.dart';
+import 'package:zkcard/prover.dart';
+import 'package:zkcard/wallet/model.dart';
+import 'package:zkcard/wallet/store.dart';
 
 enum TapPhase { reading, proving, verifying, done, failed }
 
@@ -58,9 +58,11 @@ class TapSession extends ValueNotifier<TapStatus> {
     int? issued;
     try {
       String? challenge;
-      final read = await EmvReader(transceive).read(
+      final CardRead read = await EmvReader(transceive).read(
         challenge: (scheme) {
-          final c = _issue(scheme);
+          final ({String challenge, int id, TapParams params}) c = _issue(
+            scheme,
+          );
           issued = c.id;
           challenge = c.challenge;
           return c.params;
@@ -71,7 +73,7 @@ class TapSession extends ValueNotifier<TapStatus> {
       await const MethodChannel('zkcard/haptics').invokeMethod('pulse', 60);
       value = value.copyWith(TapPhase.proving, identity: read.identity);
 
-      final ca = {
+      final Map<String, Object> ca = {
         'challenge': challenge!,
         'origin': origin,
         'rid': hex(read.rid),
@@ -83,20 +85,21 @@ class TapSession extends ValueNotifier<TapStatus> {
         throw UnsupportedCard('Unknown CA key.');
       }
       await keys;
-      final (proof, prove) = await Isolate.run(
+      final (Uint8List proof, Duration prove) = await Isolate.run(
         _proveTask({...ca, 'card': read.fields}),
       );
 
       value = value.copyWith(TapPhase.verifying);
-      final verifyRequest = {...ca, 'id': issued!}..remove('challenge');
-      final (nullifier, verify) = await Isolate.run(
+      final Map<String, Object> verifyRequest = {...ca, 'id': issued!}
+        ..remove('challenge');
+      final (String? nullifier, Duration verify) = await Isolate.run(
         _verifyTask(verifyRequest, proof),
       );
       issued = null;
 
-      final cardId =
+      final String cardId =
           nullifier ?? (throw ZkemvException('proof has no nullifier'));
-      final newCard = !store.cards.any((c) => c.id == cardId);
+      final bool newCard = !store.cards.any((c) => c.id == cardId);
       final now = DateTime.now();
       await store.add(
         WalletCard(
@@ -127,8 +130,8 @@ class TapSession extends ValueNotifier<TapStatus> {
         prove: prove,
         newCard: newCard,
       );
-    } catch (e) {
-      final (:error, :details, :retry) = _describe(e);
+    } on Object catch (e) {
+      final (:String error, :String? details, :bool retry) = _describe(e);
       value = TapStatus(
         TapPhase.failed,
         identity: value.identity,
@@ -148,7 +151,7 @@ class TapSession extends ValueNotifier<TapStatus> {
   ) {
     final now = DateTime.now();
     final visa = scheme == CardScheme.visaFdda;
-    final issued = Zkemv.callJson(
+    final Map<String, Object?> issued = Zkemv.callJson(
       'issue',
       input: {
         'scheme': scheme.id,
@@ -162,7 +165,7 @@ class TapSession extends ValueNotifier<TapStatus> {
       },
     );
     final challenge = issued['challenge']! as String;
-    final r = Zkemv.callJson(
+    final Map<String, Object?> r = Zkemv.callJson(
       'receive',
       input: {'challenge': challenge, 'origin': origin},
     );
@@ -184,7 +187,7 @@ class TapSession extends ValueNotifier<TapStatus> {
     Map<String, Object> request,
   ) => () {
     final sw = Stopwatch()..start();
-    final proof = Zkemv.call('prove', input: request);
+    final Uint8List proof = Zkemv.call('prove', input: request);
     return (proof, sw.elapsed);
   };
 
@@ -193,7 +196,11 @@ class TapSession extends ValueNotifier<TapStatus> {
     Uint8List proof,
   ) => () {
     final sw = Stopwatch()..start();
-    final out = Zkemv.callJson('verify', input: request, blob: proof);
+    final Map<String, Object?> out = Zkemv.callJson(
+      'verify',
+      input: request,
+      blob: proof,
+    );
     return (out['nullifier'] as String?, sw.elapsed);
   };
 

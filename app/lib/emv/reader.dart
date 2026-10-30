@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
-import '../prover.dart';
-import 'tlv.dart';
+import 'package:zkcard/emv/tlv.dart';
+import 'package:zkcard/prover.dart';
 
 typedef Transceive = Future<Uint8List> Function(Uint8List apdu);
 
@@ -90,7 +90,7 @@ const _otherSchemes = {
 
 /// Key and field lengths in bytes that each circuit is compiled for.
 const _issuerCertLength = 248;
-const _widths = {
+const Map<CardScheme, ({int iccCert, int sdad})> _widths = {
   CardScheme.visaFdda: (iccCert: 176, sdad: 128),
   CardScheme.mastercardDda: (iccCert: 240, sdad: 144),
 };
@@ -107,21 +107,22 @@ class EmvReader {
     required TapParams Function(CardScheme scheme) challenge,
     void Function(CardIdentity identity)? onIdentified,
   }) async {
-    final (:aid, :scheme, :ppseLabel) = await _selectPpse();
-    final fci = parseTlv(
+    final (:Uint8List aid, :CardScheme scheme, :String? ppseLabel) =
+        await _selectPpse();
+    final List<Tlv> fci = parseTlv(
       await _send('SELECT', [0x00, 0xA4, 0x04, 0x00, aid.length, ...aid, 0x00]),
     );
-    final label =
+    final String label =
         _ascii(findTag(fci, 0x50)?.value) ?? ppseLabel ?? scheme.brand;
     onIdentified?.call(CardIdentity(scheme, label, null));
 
-    final params = challenge(scheme);
+    final TapParams params = challenge(scheme);
     final terminal = _Terminal(params);
-    final pdol = [
+    final List<int> pdol = [
       for (final e in parseDol(findTag(fci, 0x9F38)?.value ?? Uint8List(0)))
         ...terminal.valueFor(e.tag, e.length),
     ];
-    final gpo = parseTlv(
+    final List<Tlv> gpo = parseTlv(
       await _send('GET PROCESSING OPTIONS', [
         0x80, 0xA8, 0x00, 0x00, pdol.length + 2, 0x83, pdol.length, //
         ...pdol, 0x00,
@@ -142,13 +143,17 @@ class EmvReader {
     final nodes = [...gpo];
     final staticData = BytesBuilder();
     for (var i = 0; i + 3 < afl.length; i += 4) {
-      final sfi = afl[i] >> 3;
-      final (first, last, oda) = (afl[i + 1], afl[i + 2], afl[i + 3]);
+      final int sfi = afl[i] >> 3;
+      final (int first, int last, int oda) = (
+        afl[i + 1],
+        afl[i + 2],
+        afl[i + 3],
+      );
       for (var rec = first; rec <= last; rec++) {
-        final body = await _send('READ RECORD', [
+        final Uint8List body = await _send('READ RECORD', [
           0x00, 0xB2, rec, (sfi << 3) | 0x04, 0x00, //
         ]);
-        final record = parseTlv(body);
+        final List<Tlv> record = parseTlv(body);
         nodes.addAll(record);
         // EMV Book 3, 10.3: SFI 1 to 10 contribute template 70's value; 11 to 30 the
         // whole record.
@@ -175,11 +180,11 @@ class EmvReader {
 
   Future<({Uint8List aid, CardScheme scheme, String? ppseLabel})>
   _selectPpse() async {
-    final ppse = '2PAY.SYS.DDF01'.codeUnits;
-    final body = await _send('SELECT PPSE', [
+    final List<int> ppse = '2PAY.SYS.DDF01'.codeUnits;
+    final Uint8List body = await _send('SELECT PPSE', [
       0x00, 0xA4, 0x04, 0x00, ppse.length, ...ppse, 0x00, //
     ]);
-    final entries = [
+    final List<({Uint8List aid, String? label, int priority})> entries = [
       for (final n in parseTlv(body))
         for (final e in n.walk())
           if (e.tag == 0x61)
@@ -189,13 +194,13 @@ class EmvReader {
                 label: _ascii(findTag(e.children, 0x50)?.value),
                 // Application Priority Indicator: 1 is highest; absent is lowest.
                 priority: switch (findTag(e.children, 0x87)?.value) {
-                  [final p, ...] when p & 0x0F != 0 => p & 0x0F,
+                  [final int p, ...] when p & 0x0F != 0 => p & 0x0F,
                   _ => 16,
                 },
               ),
     ]..sort((a, b) => a.priority.compareTo(b.priority));
     for (final e in entries) {
-      final scheme = switch (_rid(e.aid)) {
+      final CardScheme? scheme = switch (_rid(e.aid)) {
         _visaRid => CardScheme.visaFdda,
         _mastercardRid => CardScheme.mastercardDda,
         _ => null,
@@ -207,7 +212,7 @@ class EmvReader {
     if (entries.isEmpty) {
       throw UnsupportedCard('Not a payment card.');
     }
-    final name = _otherSchemes[_rid(entries.first.aid)];
+    final String? name = _otherSchemes[_rid(entries.first.aid)];
     throw UnsupportedCard(
       name == null
           ? 'Only Visa and Mastercard work.'
@@ -220,11 +225,11 @@ class EmvReader {
     Uint8List nonce,
   ) async {
     // Without a card DDOL, the terminal's default DDOL is the Unpredictable Number.
-    final ddol = parseDol(
+    final List<({int length, int tag})> ddol = parseDol(
       findTag(nodes, 0x9F49)?.value ?? Uint8List.fromList([0x9F, 0x37, 0x04]),
     );
     if (ddol case [(tag: 0x9F37, length: 4)]) {
-      final resp = parseTlv(
+      final List<Tlv> resp = parseTlv(
         await _send('INTERNAL AUTHENTICATE', [
           0x00, 0x88, 0x00, 0x00, nonce.length, ...nonce, 0x00, //
         ]),
@@ -243,8 +248,8 @@ class EmvReader {
     Uint8List staticData,
     Uint8List? sdad,
   ) {
-    final scheme = identity.scheme;
-    final widths = _widths[scheme]!;
+    final CardScheme scheme = identity.scheme;
+    final ({int iccCert, int sdad}) widths = _widths[scheme]!;
     Uint8List need(int tag) =>
         findTag(nodes, tag)?.value ??
         (throw UnsupportedCard('No offline authentication.'));
@@ -253,7 +258,7 @@ class EmvReader {
       _ => throw UnsupportedCard('Unsupported key exponent.'),
     };
     Uint8List sized(int tag, int length) {
-      final v = need(tag);
+      final Uint8List v = need(tag);
       if (v.length != length) {
         throw UnsupportedCard('Unsupported key size.');
       }
@@ -266,11 +271,11 @@ class EmvReader {
     if (sdad.length != widths.sdad) {
       throw UnsupportedCard('Unsupported key size.');
     }
-    final caIndex = switch (need(0x8F)) {
-      [final i] => i,
+    final int caIndex = switch (need(0x8F)) {
+      [final int i] => i,
       _ => throw UnsupportedCard('Malformed CA key index.'),
     };
-    final common = {
+    final Map<String, Object> common = {
       'issuer_pubkey_cert': hex(sized(0x90, _issuerCertLength)),
       'issuer_pubkey_exponent': exponent(0x9F32),
       'icc_pubkey_cert': hex(sized(0x9F46, widths.iccCert)),
@@ -306,8 +311,8 @@ class EmvReader {
     Uint8List aip,
     Uint8List records,
   ) {
-    final tagList = findTag(nodes, 0x9F4A)?.value;
-    final withAip = switch (tagList) {
+    final Uint8List? tagList = findTag(nodes, 0x9F4A)?.value;
+    final bool withAip = switch (tagList) {
       null => false,
       [0x82] => true,
       _ => throw UnsupportedCard('Unsupported data layout.'),
@@ -322,7 +327,7 @@ class EmvReader {
   /// Sends [apdu]; returns the response body. Follows 61XX with GET RESPONSE and retries
   /// 6CXX with the Le the card asks for.
   Future<Uint8List> _send(String command, List<int> apdu) async {
-    var resp = await _transmit(Uint8List.fromList(apdu));
+    Uint8List resp = await _transmit(Uint8List.fromList(apdu));
     if (resp.length >= 2 && resp[resp.length - 2] == 0x61) {
       resp = await _transmit(
         Uint8List.fromList([0x00, 0xC0, 0x00, 0x00, resp.last]),
@@ -333,7 +338,7 @@ class EmvReader {
       );
     }
     if (resp.length < 2) throw CardLost();
-    final sw = (resp[resp.length - 2] << 8) | resp[resp.length - 1];
+    final int sw = (resp[resp.length - 2] << 8) | resp[resp.length - 1];
     if (sw != 0x9000) throw CardRefused(command, sw);
     return resp.sublist(0, resp.length - 2);
   }
@@ -341,7 +346,7 @@ class EmvReader {
   Future<Uint8List> _transmit(Uint8List apdu) async {
     try {
       return await _transceive(apdu);
-    } catch (_) {
+    } on Exception {
       throw CardLost();
     }
   }
@@ -356,9 +361,9 @@ class EmvReader {
 
   /// From the PAN `5A` (BCD, F-padded), else Track 2 `57` (PAN up to separator D).
   static String? _last4(List<Tlv> nodes) {
-    final pan = switch ((findTag(nodes, 0x5A), findTag(nodes, 0x57))) {
-      (final p?, _) => hex(p.value).replaceAll('f', ''),
-      (null, final t?) => hex(t.value).split('d').first,
+    final String? pan = switch ((findTag(nodes, 0x5A), findTag(nodes, 0x57))) {
+      (final Tlv p?, _) => hex(p.value).replaceAll('f', ''),
+      (null, final Tlv t?) => hex(t.value).split('d').first,
       _ => null,
     };
     return pan == null || pan.length < 4 ? null : pan.substring(pan.length - 4);
@@ -373,7 +378,7 @@ class _Terminal {
   final TapParams params;
 
   Uint8List valueFor(int tag, int length) {
-    final v = _raw(tag);
+    final List<int>? v = _raw(tag);
     final out = Uint8List(length);
     if (v != null) out.setRange(0, v.length < length ? v.length : length, v);
     return out;
