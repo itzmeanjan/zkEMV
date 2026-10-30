@@ -85,7 +85,7 @@ test-app-native: ## Tests the app's native library on the host
 	cd $(NATIVE_DIR) && cargo test --locked --release --features self-test
 
 .PHONY: lint
-lint: lint-noir lint-rust ## Runs all linters
+lint: lint-noir lint-rust lint-dart ## Runs all linters
 
 .PHONY: lint-noir
 lint-noir: ## Lints Noir code
@@ -96,6 +96,11 @@ lint-rust: ## Lints Rust code
 	! grep -rnE '#!?\[(allow|expect)\(' $(EMV_DIR)/src $(EMV_DIR)/tests $(EMV_DIR)/benches $(EMV_DIR)/examples
 	cd $(EMV_DIR) && cargo clippy --all-targets -- -D warnings
 	cd $(EMV_DIR) && RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
+
+.PHONY: lint-dart
+lint-dart: ## Lints Dart code
+	mkdir -p $(APP_ASSETS)/keys # pubspec.yaml lists them; `make app-keys` fills them
+	cd $(APP_DIR) && flutter pub get --enforce-lockfile && flutter analyze --no-pub --fatal-infos
 
 .PHONY: format
 format: ## Formats both Noir and Rust code
