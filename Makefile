@@ -12,6 +12,8 @@ APP_ASSETS   := $(APP_DIR)/assets/generated
 APK_DIR      := $(APP_DIR)/build/docker
 APP_KEYSTORE          ?= $(APP_DIR)/signing/zkcard.p12
 APP_KEYSTORE_PASSWORD ?= $(APP_KEYSTORE).password
+SERVER_DIR   := integrations/server
+SERVER_PORT  ?= 8080
 APP_SIGNING           := --secret id=zkcard_keystore,src=$(APP_KEYSTORE) --secret id=zkcard_keystore_password,src=$(APP_KEYSTORE_PASSWORD)
 
 .PHONY: help
@@ -98,6 +100,19 @@ app-install-release: app-release ## Installs the app's release APK on device
 test-app-native: ## Tests the app's native library on the host
 	cd $(CIRCUITS_DIR) && nargo compile --workspace
 	cd $(NATIVE_DIR) && cargo test --locked --release --features self-test
+
+.PHONY: server
+server: ## Runs the request server for a phone connected over `adb`
+	@test -f $(APP_ASSETS)/keys/visa_fdda.pkv -a -f $(APP_ASSETS)/keys/mastercard_dda.pkv || { echo "No app keys in $(APP_ASSETS)/keys: run make app-keys, then rebuild and install the app"; exit 1; }
+	-adb reverse tcp:$(SERVER_PORT) tcp:$(SERVER_PORT)
+	cd $(SERVER_DIR) && cargo run --locked --release -- --listen 127.0.0.1:$(SERVER_PORT) \
+		--ca-keys $(CURDIR)/$(DATA_DIR)/certificate-authority-public-keys.json --bin-table $(CURDIR)/$(DATA_DIR)/bin-table.json \
+		$(foreach c,$(CIRCUITS),--verifying-key $(CURDIR)/$(APP_ASSETS)/keys/$(c).pkv)
+
+.PHONY: test-server
+test-server: ## Tests the request server with the mock card
+	cd $(CIRCUITS_DIR) && nargo compile --workspace
+	cd $(SERVER_DIR) && cargo test --locked --release
 
 .PHONY: lint
 lint: lint-noir lint-rust lint-dart ## Runs all linters

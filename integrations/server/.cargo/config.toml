@@ -1,0 +1,3 @@
+# The emv crate's mock card, which the tests share, finds the circuits through this.
+[env]
+ZKEMV_CIRCUITS = { value = "../../circuits", relative = true }
