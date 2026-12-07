@@ -1,4 +1,4 @@
-use emv::{Challenge, Issued, Received, Scheme, Scope, Transaction, YearMonth};
+use emv::{Challenge, Issued, Received, Scheme, Transaction, YearMonth};
 
 pub(crate) mod mock;
 
@@ -14,10 +14,10 @@ pub(crate) fn today() -> YearMonth {
     YearMonth::new(2026, 9).unwrap()
 }
 
-pub(crate) fn issue(scheme: Scheme, scope: Scope, today: YearMonth) -> Challenge<Issued> {
+pub(crate) fn issue(scheme: Scheme, today: YearMonth) -> Challenge<Issued> {
     match scheme {
-        Scheme::VisaFdda => Challenge::visa_fdda(ORIGIN, scope, today, TRANSACTION),
-        Scheme::MastercardDda => Challenge::mastercard_dda(ORIGIN, scope, today),
+        Scheme::VisaFdda => Challenge::visa_fdda(ORIGIN, today, TRANSACTION),
+        Scheme::MastercardDda => Challenge::mastercard_dda(ORIGIN, today),
     }
     .unwrap()
 }

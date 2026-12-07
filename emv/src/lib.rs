@@ -21,8 +21,8 @@
 //!   and currency);
 //! - neither certificate expired before the challenge's month;
 //! - the issuer identifier matches the start of the PAN;
-//! - the returned [`Nullifier`] is the card's in the challenge's [`Scope`]: the same for
-//!   every proof of that card in that scope, and unrelated otherwise;
+//! - the returned [`Nullifier`] is the card's at the challenge's origin and [`Context`]: the
+//!   same for every proof of that card there, and unrelated otherwise;
 //! - if the challenge asks for BIN attributes ([`Challenge::disclose`]), the PAN's first 12
 //!   digits are in a range of the [`BinTable`] with the challenge's root, and the returned
 //!   [`Disclosed`] holds that range's attributes the challenge asked for.
@@ -33,9 +33,9 @@
 //!
 //! 1. Once per [`Scheme`]: call [`prepare`]. Give the proving key to provers and the
 //!    verifying key to verifiers.
-//! 2. Verifier: issue a [`Challenge`] for its origin, a [`Scope`] and the current month, and
-//!    optionally ask for BIN attributes under the root of a table it trusts; keep it, and
-//!    send its bytes.
+//! 2. Verifier: issue a [`Challenge`] for its origin and the current month, optionally
+//!    within a [`Context`], and optionally ask for BIN attributes under the root of a table
+//!    it trusts; keep it, and send its bytes.
 //! 3. Prover: read the challenge with the origin it authenticated the verifier by. Tap the
 //!    card with the challenge's nonce as `9F37` (for Visa, also its amount and currency in
 //!    the PDOL), look up the CA key the card names, then call [`ProvingKey::prove`] with
@@ -50,10 +50,10 @@
 //! requires `panic = "unwind"` (Cargo's default).
 //!
 //! ```no_run
-//! use emv::{BinRoot, BinTable, CaTable, Card, Challenge, Disclosure, Issued, Proof, ProvingKey, Scope, Verified, VerifyingKey, YearMonth};
+//! use emv::{BinRoot, BinTable, CaTable, Card, Challenge, Disclosure, Issued, Proof, ProvingKey, Verified, VerifyingKey, YearMonth};
 //!
 //! fn issue(today: YearMonth, bin_root: BinRoot) -> emv::Result<(Challenge<Issued>, Vec<u8>)> {
-//!     let challenge = Challenge::mastercard_dda("verifier.example", Scope::Verifier, today)?
+//!     let challenge = Challenge::mastercard_dda("verifier.example", today)?
 //!         .disclose(bin_root, Disclosure::COUNTRY | Disclosure::CARD_TYPE);
 //!     let bytes = challenge.to_bytes();
 //!     Ok((challenge, bytes))
@@ -104,7 +104,7 @@ mod witness;
 pub use bin_table::{Attributes, BinRoot, BinTable, CardType, Change, PAN_PREFIX_DIGIT_COUNT, Range};
 pub use ca::{CaKey, CaTable};
 pub use card::{Card, MastercardDda, VisaFdda};
-pub use challenge::{Challenge, Issued, Received, Scope, Transaction, YearMonth};
+pub use challenge::{Challenge, Context, Issued, Received, Transaction, YearMonth};
 pub use disclosure::{Disclosed, Disclosure};
 pub use error::{Error, Result};
 pub use keys::{Proof, ProvingKey, Verified, VerifyingKey, prepare};

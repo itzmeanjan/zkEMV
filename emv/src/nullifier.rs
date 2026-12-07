@@ -2,12 +2,12 @@ use ark_bn254::Fr;
 use ark_ff::{BigInteger, PrimeField, Zero};
 use taceo_poseidon2::bn254::t4::permutation_in_place;
 
-use crate::{challenge::EVENT_ID_BYTE_LEN, layout::FIELD_BYTE_LEN};
+use crate::layout::FIELD_BYTE_LEN;
 
 const NULLIFIER_DOMAIN_SEPARATOR: &[u8] = b"zkEMV nullifier v1";
 const SCOPE_DOMAIN_SEPARATOR: &[u8] = b"zkEMV scope v1";
 
-pub(crate) const LANE_BYTE_LEN: usize = 31;
+const LANE_BYTE_LEN: usize = 31;
 const LANE_COUNT: usize = 6;
 const DOMAIN_SEPARATOR_INDEX: usize = 0;
 const SCOPE_INDEX: usize = DOMAIN_SEPARATOR_INDEX + 1;
@@ -56,16 +56,12 @@ pub(crate) fn nullifier(icc_modulus: &[u8], scope: Fr) -> Option<Fr> {
     })
 }
 
-/// Lane values: 0 for [`Scope::Unlinkable`](crate::Scope::Unlinkable), which is never
-/// derived, 1 for a verifier, 2 for an event. The lengths make the encoding injective.
-pub(crate) fn scope(kind: u8, origin: &str, event: Option<&[u8; EVENT_ID_BYTE_LEN]>) -> Fr {
-    let mut input = vec![
-        domain_separator(SCOPE_DOMAIN_SEPARATOR),
-        Fr::from(kind),
-        Fr::from_be_bytes_mod_order(&origin.len().to_be_bytes()),
-    ];
-    input.extend(lanes(origin.as_bytes()));
-    input.extend(event.into_iter().flat_map(|e| lanes(e)));
+pub(crate) fn scope(origin: &str, context: Option<&[u8]>) -> Fr {
+    let mut input = vec![domain_separator(SCOPE_DOMAIN_SEPARATOR)];
+    for bytes in std::iter::once(origin.as_bytes()).chain(context) {
+        input.push(Fr::from_be_bytes_mod_order(&bytes.len().to_be_bytes()));
+        input.extend(lanes(bytes));
+    }
     hash(&input)
 }
 

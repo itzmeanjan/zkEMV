@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use criterion::{BatchSize, Criterion, SamplingMode, criterion_group, criterion_main};
-use emv::{Scheme, Scope, prepare};
+use emv::{Scheme, prepare};
 
 #[path = "../tests/common/mod.rs"]
 mod common;
@@ -9,7 +9,7 @@ mod common;
 fn prove_verify(c: &mut Criterion) {
     for scheme in [Scheme::VisaFdda, Scheme::MastercardDda] {
         let (pk, vk) = prepare(&common::mock::compiled(scheme)).unwrap();
-        let issued = common::issue(scheme, Scope::Verifier, common::today());
+        let issued = common::issue(scheme, common::today());
         let received = common::receive(&issued);
         let (ca, card) = common::mock::tap(&received);
 
@@ -35,7 +35,7 @@ fn prove_verify(c: &mut Criterion) {
         group.bench_function("verify", |b| {
             b.iter_batched(
                 || {
-                    let issued = common::issue(scheme, Scope::Verifier, common::today());
+                    let issued = common::issue(scheme, common::today());
                     let received = common::receive(&issued);
                     let (ca, card) = common::mock::tap(&received);
                     let proof = pk.prove(&received, &ca, &card, None).unwrap();

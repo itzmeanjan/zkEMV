@@ -1,4 +1,4 @@
-use emv::{CaTable, Challenge, Error, Issued, Scheme, Scope, Transaction, YearMonth};
+use emv::{CaTable, Challenge, Error, Issued, Scheme, Transaction, YearMonth};
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 
@@ -10,14 +10,13 @@ fn challenge(scheme: Scheme, year: u16, month: u8) -> Challenge<Issued> {
     match scheme {
         Scheme::VisaFdda => Challenge::visa_fdda(
             "verifier.example",
-            Scope::Verifier,
             today,
             Transaction {
                 amount_authorised: [0; 6],
                 currency_code: [0x08, 0x40],
             },
         ),
-        Scheme::MastercardDda => Challenge::mastercard_dda("verifier.example", Scope::Verifier, today),
+        Scheme::MastercardDda => Challenge::mastercard_dda("verifier.example", today),
     }
     .unwrap()
 }
