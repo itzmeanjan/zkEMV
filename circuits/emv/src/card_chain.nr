@@ -61,6 +61,7 @@ global ISSUER_EXPONENT_BYTE_LEN_OFFSET: u32 = ISSUER_KEY_BYTE_LEN_OFFSET + LENGT
 global ISSUER_KEY_OFFSET: u32 = ISSUER_EXPONENT_BYTE_LEN_OFFSET + LENGTH_FIELD_BYTE_LEN;
 global ISSUER_CERT_OVERHEAD_BYTE_LEN: u32 = ISSUER_KEY_OFFSET + HASH_AND_TRAILER_BYTE_LEN;
 pub global ISSUER_CERT_KEY_SPACE_BYTE_LEN: u32 = CA_PUBKEY_BYTE_LEN - ISSUER_CERT_OVERHEAD_BYTE_LEN;
+pub global ISSUER_PUBKEY_REMAINDER_MAX_BYTE_LEN: u32 = ISSUER_CERT_OVERHEAD_BYTE_LEN;
 
 /// Book 2 table 14.
 global ICC_PAN_OFFSET: u32 = FIELDS_OFFSET;
@@ -71,11 +72,32 @@ global ICC_PK_ALG_OFFSET: u32 = ICC_HASH_ALG_OFFSET + ALGORITHM_ID_BYTE_LEN;
 global ICC_KEY_BYTE_LEN_OFFSET: u32 = ICC_PK_ALG_OFFSET + ALGORITHM_ID_BYTE_LEN;
 global ICC_EXPONENT_BYTE_LEN_OFFSET: u32 = ICC_KEY_BYTE_LEN_OFFSET + LENGTH_FIELD_BYTE_LEN;
 global ICC_KEY_OFFSET: u32 = ICC_EXPONENT_BYTE_LEN_OFFSET + LENGTH_FIELD_BYTE_LEN;
+global ICC_CERT_OVERHEAD_BYTE_LEN: u32 = ICC_KEY_OFFSET + HASH_AND_TRAILER_BYTE_LEN;
+pub global ICC_PUBKEY_REMAINDER_MAX_BYTE_LEN: u32 = ICC_CERT_OVERHEAD_BYTE_LEN;
 
 /// Book 2 table 17.
 global SDAD_HASH_ALG_OFFSET: u32 = FIELDS_OFFSET;
 global DYNAMIC_DATA_BYTE_LEN_OFFSET: u32 = SDAD_HASH_ALG_OFFSET + ALGORITHM_ID_BYTE_LEN;
 global DYNAMIC_DATA_OFFSET: u32 = DYNAMIC_DATA_BYTE_LEN_OFFSET + LENGTH_FIELD_BYTE_LEN;
+
+pub fn issuer_pubkey_remainder_byte_len(issuer_pubkey_byte_len: u32) -> u32 {
+    remainder_byte_len(issuer_pubkey_byte_len, ISSUER_CERT_KEY_SPACE_BYTE_LEN)
+}
+
+pub fn icc_pubkey_remainder_byte_len(issuer_pubkey_byte_len: u32, icc_pubkey_byte_len: u32) -> u32 {
+    remainder_byte_len(
+        icc_pubkey_byte_len,
+        issuer_pubkey_byte_len - ICC_CERT_OVERHEAD_BYTE_LEN,
+    )
+}
+
+fn remainder_byte_len(key_byte_len: u32, key_space_byte_len: u32) -> u32 {
+    if key_byte_len > key_space_byte_len {
+        key_byte_len - key_space_byte_len
+    } else {
+        0
+    }
+}
 
 /// The format byte is inside the signature, so accepting any of `formats` admits no other data.
 fn assert_envelope<let L: u32, let F: u32>(m: [u8; L], formats: [u8; F]) {
