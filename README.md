@@ -34,11 +34,11 @@ The scope sets what a verifier can recognise:
 
 | Scope | Nullifier | For |
 | --- | --- | --- |
-| Unlinkable | none: the prover picks a random scope | card presence, e.g. anti-bot friction |
-| Verifier | the same for a card at one verifier | once per card, e.g. a free trial |
-| Event | the same for a card at one verifier's event | once per card per event, e.g. a poll |
+| Origin | the same for a card at one verifier | once per card, e.g. a free trial |
+| Origin and context | the same for a card in one context of one verifier | once per card per context, e.g. a vote in a poll |
 
-Both sides derive the scope from the verifier's origin, the prover from the one it authenticated, so a verifier can't ask for another verifier's scope.
+Both sides derive the scope from the verifier's origin and the optional context, and the prover uses the origin that it authenticated over TLS.
+Thus a verifier cannot ask for the scope of another verifier, and a proof for one verifier fails at another verifier.
 
 A verifier can also ask for attributes based on card's BIN, from a BIN table it trusts, committed to by the root of a Poseidon2 Binary Merkle tree[^merkle-tree] of depth 24, one leaf per range.
 The circuit reads the first 12 PAN digits from the ICC PK Certificate, which the issuer signs, and checks that they fall in a range of that table.
@@ -199,10 +199,10 @@ Instead, zkEMV wraps the offline data authentication protocol of EMV cards insid
 ### What is a nullifier in the context of zkEMV?
 
 A nullifier is a 32-byte value that identifies a card within a verifier scope.
-It is the Poseidon2 hash of the scope bytestring and the card-specific ICC public key.
+It is the Poseidon2 hash of the scope and the card-specific ICC public key.
 The same card produces the same nullifier for the same verifier scope, and nullifiers are unlinkable across scopes.
 A nullifier is useful for the verifier to deduplicate cards and stop an existing user from posing as a new user, which is known as a Sybil attack.
-Because the scope is chosen by the verifier, it is important to authenticate the verifier's request origin to prevent a verifier from learning the nullifier designated for another verifier's scope.
+Because the scope derives from the verifier's origin, it is important to authenticate the verifier's request origin to prevent a verifier from learning the nullifier designated for another verifier's scope.
 If nullifier databases leak, a malicious verifier can link the presence of the same cardholder across merchants.
 Hence, the user's device must authenticate the verifier's origin before handing over a ZKP for the requested scope.
 

@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use emv::{BinRoot, Challenge, Disclosure, Error, Issued, Received, Scheme, Scope, Transaction, YearMonth};
+use emv::{BinRoot, Challenge, Context, Disclosure, Error, Issued, Received, Scheme, Transaction, YearMonth};
 
 const ORIGIN: &str = "verifier.example";
 
@@ -13,16 +13,16 @@ fn today() -> YearMonth {
     YearMonth::new(2026, 9).unwrap()
 }
 
-fn issue_scoped(scheme: Scheme, scope: Scope) -> Challenge<Issued> {
+fn issue(scheme: Scheme) -> Challenge<Issued> {
     match scheme {
-        Scheme::VisaFdda => Challenge::visa_fdda(ORIGIN, scope, today(), TRANSACTION),
-        Scheme::MastercardDda => Challenge::mastercard_dda(ORIGIN, scope, today()),
+        Scheme::VisaFdda => Challenge::visa_fdda(ORIGIN, today(), TRANSACTION),
+        Scheme::MastercardDda => Challenge::mastercard_dda(ORIGIN, today()),
     }
     .unwrap()
 }
 
-fn issue(scheme: Scheme) -> Challenge<Issued> {
-    issue_scoped(scheme, Scope::Verifier)
+fn context(name: &str) -> Context {
+    Context::try_from(name).unwrap()
 }
 
 fn receive(challenge: &Challenge<Issued>, origin: &str) -> Challenge<Received> {
@@ -59,43 +59,45 @@ fn challenge_round_trips() {
 }
 
 #[test]
-fn scope_round_trips() {
+fn context_round_trips() {
+    let longest = "x".repeat(255);
     for scheme in [Scheme::VisaFdda, Scheme::MastercardDda] {
-        for scope in [Scope::Unlinkable, Scope::Verifier, Scope::Event([9; 32])] {
-            assert_eq!(receive(&issue_scoped(scheme, scope), ORIGIN).scope(), scope);
+        assert_eq!(receive(&issue(scheme), ORIGIN).context(), None);
+        for name in ["poll-2026-10", "é", longest.as_str()] {
+            let received = receive(&issue(scheme).with_context(context(name)), ORIGIN);
+            assert_eq!(received.context().map(AsRef::as_ref), Some(name));
         }
     }
 }
 
 #[test]
-fn scope_derives_from_origin_scope_and_event() {
+fn context_must_be_1_to_255_bytes() {
+    for name in [String::new(), "x".repeat(256)] {
+        assert!(matches!(Context::try_from(name.as_str()), Err(Error::Context)));
+    }
+}
+
+#[test]
+fn nullifier_derives_from_origin_and_context() {
     let icc = [0x80; 128];
     let nullifier = |c: &Challenge<Issued>, origin| receive(c, origin).nullifier_of(&icc).unwrap();
 
-    let verifier = issue_scoped(Scheme::VisaFdda, Scope::Verifier);
+    let verifier = issue(Scheme::VisaFdda);
     assert_eq!(verifier.nullifier_of(&icc), Some(nullifier(&verifier, ORIGIN)));
     assert_ne!(nullifier(&verifier, ORIGIN), nullifier(&verifier, "other.example"));
 
     let (poll_a, poll_b) = (
-        issue_scoped(Scheme::VisaFdda, Scope::Event([1; 32])),
-        issue_scoped(Scheme::VisaFdda, Scope::Event([2; 32])),
+        issue(Scheme::VisaFdda).with_context(context("poll-a")),
+        issue(Scheme::VisaFdda).with_context(context("poll-b")),
     );
     assert_eq!(poll_a.nullifier_of(&icc), Some(nullifier(&poll_a, ORIGIN)));
     assert_ne!(nullifier(&poll_a, ORIGIN), nullifier(&poll_b, ORIGIN));
     assert_ne!(nullifier(&poll_a, ORIGIN), nullifier(&verifier, ORIGIN));
+    assert_ne!(nullifier(&poll_a, ORIGIN), nullifier(&poll_a, "other.example"));
 
     // The scheme doesn't enter the scope: one card has one application per scheme anyway.
-    let mastercard = issue_scoped(Scheme::MastercardDda, Scope::Verifier);
+    let mastercard = issue(Scheme::MastercardDda);
     assert_eq!(mastercard.nullifier_of(&icc), verifier.nullifier_of(&icc));
-}
-
-#[test]
-fn unlinkable_scope_is_drawn_by_the_prover() {
-    let icc = [0x80; 128];
-    let issued = issue_scoped(Scheme::MastercardDda, Scope::Unlinkable);
-    assert_eq!(issued.nullifier_of(&icc), None);
-    let (a, b) = (receive(&issued, ORIGIN).nullifier_of(&icc), receive(&issued, ORIGIN).nullifier_of(&icc));
-    assert!(a.is_some() && a != b);
 }
 
 #[test]
@@ -123,9 +125,9 @@ fn malformed_challenges_are_errors() {
         [&mastercard[..], &[0]].concat(),
         with(&visa, 0, mastercard[0]),
         with(&mastercard, 0, visa[0]),
-        // Scope kind: the second-to-last byte of a `Scope::Verifier` challenge.
+        // Context length: the second-to-last byte of a challenge without a context.
         with(&mastercard, mastercard.len() - 2, 3),
-        [&mastercard[..mastercard.len() - 2], &[2], &[0; 31]].concat(),
+        [&mastercard[..mastercard.len() - 2], &[1, 0xFF], &[0]].concat(),
         // Disclosure: the last byte when nothing is asked.
         with(&mastercard, mastercard.len() - 1, 0x10),
         with(&mastercard, mastercard.len() - 1, 1),

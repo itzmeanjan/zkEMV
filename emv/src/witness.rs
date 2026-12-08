@@ -115,25 +115,6 @@ fn static_data_capacity(abi: &Abi) -> Result<usize> {
     .ok_or_else(|| unknown(abi))
 }
 
-/// Where `challenge.scope` is among the flattened public inputs.
-pub(crate) fn scope_offset(abi: &Abi) -> Result<usize> {
-    let count = |t: &AbiType| usize::try_from(t.field_count()).map_err(|_| unknown(abi));
-    let mut offset: usize = 0;
-    for p in abi.parameters.iter().filter(|p| p.is_public()) {
-        let AbiType::Struct { fields, .. } = &p.typ else {
-            offset = offset.saturating_add(count(&p.typ)?);
-            continue;
-        };
-        for (name, typ) in fields {
-            if p.name == "challenge" && name == "scope" {
-                return Ok(offset);
-            }
-            offset = offset.saturating_add(count(typ)?);
-        }
-    }
-    Err(unknown(abi))
-}
-
 fn field_type<'a>(typ: &'a AbiType, name: &str) -> Option<&'a AbiType> {
     match typ {
         AbiType::Struct { fields, .. } => fields.iter().find(|(n, _)| n == name).map(|(_, t)| t),

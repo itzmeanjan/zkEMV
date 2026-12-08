@@ -1,4 +1,4 @@
-//! Use case 4, card attributes from a BIN table: a free trial for consumer cards that aren't
+//! Use case 3, card attributes from a BIN table: a free trial for consumer cards that aren't
 //! prepaid. The verifier asks only for the card type and whether the card is commercial; it
 //! learns neither the country, nor the brand, nor the BIN.
 //!
@@ -8,7 +8,7 @@
 mod common;
 
 use common::{ORIGIN, ZERO_USD, bins, check, phone, setup, today};
-use emv::{CardType, Challenge, Disclosure, Scheme, Scope, Verified};
+use emv::{CardType, Challenge, Disclosure, Scheme, Verified};
 
 fn main() -> emv::Result<()> {
     // The verifier pins the root of a table it trusts; the phone holds the table itself.
@@ -18,8 +18,8 @@ fn main() -> emv::Result<()> {
     for scheme in [Scheme::VisaFdda, Scheme::MastercardDda] {
         let (pk, vk, table) = setup(scheme)?;
         let challenge = match scheme {
-            Scheme::VisaFdda => Challenge::visa_fdda(ORIGIN, Scope::Verifier, today()?, ZERO_USD)?,
-            Scheme::MastercardDda => Challenge::mastercard_dda(ORIGIN, Scope::Verifier, today()?)?,
+            Scheme::VisaFdda => Challenge::visa_fdda(ORIGIN, today()?, ZERO_USD)?,
+            Scheme::MastercardDda => Challenge::mastercard_dda(ORIGIN, today()?)?,
         }
         .disclose(root, Disclosure::CARD_TYPE | Disclosure::COMMERCIAL);
 

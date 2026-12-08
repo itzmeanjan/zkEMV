@@ -13,7 +13,7 @@ use crate::{
     BinTable, CaKey, Card, Challenge, Disclosed, Error, Issued, Nullifier, Received, Result, Scheme,
     bin_table::Membership,
     pan,
-    witness::{input_map, public_input_map, public_inputs, scope_offset},
+    witness::{input_map, public_input_map, public_inputs},
 };
 
 /// Builds the key pair for a compiled circuit.
@@ -84,7 +84,7 @@ impl ProvingKey {
             }
         }
         ca.check(challenge.fields())?;
-        let scope = challenge.fields().scope_value.ok_or(Error::Challenge("received without a scope"))?;
+        let scope = challenge.fields().scope();
         let membership = match challenge.bin_root() {
             None => Membership::empty(),
             Some(root) => {
@@ -161,12 +161,7 @@ impl VerifyingKey {
         let challenge = challenge.into_fields();
         ca.check(&challenge)?;
         let carried = &proof.0.public_inputs.0;
-        let scope = match challenge.scope_value {
-            Some(scope) => scope,
-            // The prover drew it; any value is fine.
-            None => *carried.get(scope_offset(&self.verifier.abi)?).ok_or(Error::PublicInputsMismatch)?,
-        };
-        let expected = public_inputs(&self.verifier.abi, &public_input_map(&challenge, ca.modulus(), scope)?)?;
+        let expected = public_inputs(&self.verifier.abi, &public_input_map(&challenge, ca.modulus(), challenge.scope())?)?;
         // `main`'s parameters, then its return value: the BIN attributes and the nullifier.
         let (parameters, outputs) = carried.split_at_checked(expected.len()).ok_or(Error::PublicInputsMismatch)?;
         let &[country, card_type, brand, commercial, nullifier] = outputs else {
@@ -180,7 +175,7 @@ impl VerifyingKey {
         // A `Verifier` is consumed by one verification.
         provekit(|| self.verifier.clone().verify(&proof.0))?;
         Ok(Verified {
-            nullifier: challenge.scope_value.map(|_| Nullifier::from_field(nullifier)),
+            nullifier: Nullifier::from_field(nullifier),
             bin,
         })
     }
@@ -211,9 +206,8 @@ impl VerifyingKey {
 /// What a verified proof shows beyond the card's signature.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Verified {
-    /// The card's nullifier in the challenge's [`Scope`](crate::Scope); `None` for
-    /// [`Scope::Unlinkable`](crate::Scope::Unlinkable).
-    pub nullifier: Option<Nullifier>,
+    /// The card's nullifier at the challenge's origin and [`Context`](crate::Context).
+    pub nullifier: Nullifier,
     /// The BIN table attributes the challenge asked for.
     pub bin: Disclosed,
 }

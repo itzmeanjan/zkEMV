@@ -1,12 +1,11 @@
-use std::marker::PhantomData;
+use std::{marker::PhantomData, num::NonZeroU8};
 
 use ark_bn254::Fr;
-use ark_ff::PrimeField;
 
 use crate::{
     BinRoot, Disclosure, Error, Nullifier, Result, Scheme,
     layout::{AMOUNT_AUTHORISED_BYTE_LEN, CURRENCY_CODE_BYTE_LEN, NONCE_BYTE_LEN},
-    nullifier::{self, LANE_BYTE_LEN},
+    nullifier,
 };
 
 /// EMV's two-digit years.
@@ -15,14 +14,11 @@ const MAX_YY: u8 = 99;
 const MONTHS: std::ops::RangeInclusive<u8> = 1..=12;
 /// YYMM: the year above two decimal digits.
 const YY_SCALE: u16 = 100;
-pub(crate) const EVENT_ID_BYTE_LEN: usize = 32;
 
 const VISA_FDDA: u8 = 0x01;
 const MASTERCARD_DDA: u8 = 0x02;
 
-const SCOPE_UNLINKABLE: u8 = 0x00;
-const SCOPE_VERIFIER: u8 = 0x01;
-const SCOPE_EVENT: u8 = 0x02;
+const NO_CONTEXT: u8 = 0;
 
 /// A month of the years 2000 to 2099, the range of EMV's two-digit years. A certificate
 /// is valid until the end of its expiry month.
@@ -74,37 +70,28 @@ pub struct Transaction {
     pub currency_code: [u8; CURRENCY_CODE_BYTE_LEN],
 }
 
-/// Which nullifier a proof carries.
-///
-/// Each side derives the circuit's scope from it and the verifier's origin, the prover from
-/// the origin it authenticated, so a verifier can't ask for another verifier's scope.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Scope {
-    /// No nullifier: the prover draws a random scope. For card presence.
-    Unlinkable,
-    /// One nullifier per card at this verifier, e.g. for a free trial.
-    Verifier,
-    /// One nullifier per card per event of this verifier, e.g. for a poll. The bytes
-    /// identify the event, e.g. a hash of its name.
-    Event([u8; EVENT_ID_BYTE_LEN]),
+/// One nullifier per card per context of this verifier, e.g. a poll's name: 1 to 255 bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Context {
+    text: String,
+    byte_len: NonZeroU8,
 }
 
-impl Scope {
-    fn kind(self) -> u8 {
-        match self {
-            Self::Unlinkable => SCOPE_UNLINKABLE,
-            Self::Verifier => SCOPE_VERIFIER,
-            Self::Event(_) => SCOPE_EVENT,
-        }
-    }
+impl TryFrom<&str> for Context {
+    type Error = Error;
 
-    /// The circuit's `scope`. `None` for [`Scope::Unlinkable`], whose scope the prover draws.
-    fn derive(self, origin: &str) -> Option<Fr> {
-        match self {
-            Self::Unlinkable => None,
-            Self::Verifier => Some(nullifier::scope(self.kind(), origin, None)),
-            Self::Event(event) => Some(nullifier::scope(self.kind(), origin, Some(&event))),
-        }
+    fn try_from(text: &str) -> Result<Self> {
+        let byte_len = u8::try_from(text.len()).ok().and_then(NonZeroU8::new).ok_or(Error::Context)?;
+        Ok(Self {
+            text: text.to_owned(),
+            byte_len,
+        })
+    }
+}
+
+impl AsRef<str> for Context {
+    fn as_ref(&self) -> &str {
+        &self.text
     }
 }
 
@@ -120,8 +107,8 @@ pub enum Issued {}
 pub enum Received {}
 
 /// What the verifier asks for: a card signature over a random nonce (for Visa, also the
-/// transaction), certificates valid in the current month, a nullifier in a [`Scope`], and
-/// optionally attributes of the card's range in a BIN table.
+/// transaction), certificates valid in the current month, a nullifier for its origin and
+/// optional [`Context`], and optionally attributes of the card's range in a BIN table.
 ///
 /// The verifier creates a [`Challenge<Issued>`], keeps it in memory, and sends
 /// [`Challenge::to_bytes`]. The prover reads that as a [`Challenge<Received>`], which can
@@ -166,11 +153,16 @@ pub(crate) struct Fields {
     pub(crate) today: YearMonth,
     /// `Some` exactly for [`Scheme::VisaFdda`].
     pub(crate) transaction: Option<Transaction>,
-    pub(crate) scope: Scope,
-    /// The circuit's `scope`; `None` only for an issued [`Scope::Unlinkable`].
-    pub(crate) scope_value: Option<Fr>,
+    pub(crate) origin: String,
+    pub(crate) context: Option<Context>,
     /// `Some` exactly when an attribute is asked for.
     pub(crate) bin: Option<(BinRoot, Disclosure)>,
+}
+
+impl Fields {
+    pub(crate) fn scope(&self) -> Fr {
+        nullifier::scope(&self.origin, self.context.as_ref().map(|context| context.text.as_bytes()))
+    }
 }
 
 impl Challenge<Issued> {
@@ -182,8 +174,8 @@ impl Challenge<Issued> {
     /// # Errors
     ///
     /// [`Error::Rng`]: the OS random number generator failed.
-    pub fn visa_fdda(origin: &str, scope: Scope, today: YearMonth, transaction: Transaction) -> Result<Self> {
-        Self::issue(origin, scope, Scheme::VisaFdda, today, Some(transaction))
+    pub fn visa_fdda(origin: &str, today: YearMonth, transaction: Transaction) -> Result<Self> {
+        Self::issue(origin, Scheme::VisaFdda, today, Some(transaction))
     }
 
     /// Issues a challenge for [`Scheme::MastercardDda`]. `origin` as for
@@ -192,20 +184,27 @@ impl Challenge<Issued> {
     /// # Errors
     ///
     /// [`Error::Rng`]: the OS random number generator failed.
-    pub fn mastercard_dda(origin: &str, scope: Scope, today: YearMonth) -> Result<Self> {
-        Self::issue(origin, scope, Scheme::MastercardDda, today, None)
+    pub fn mastercard_dda(origin: &str, today: YearMonth) -> Result<Self> {
+        Self::issue(origin, Scheme::MastercardDda, today, None)
     }
 
-    fn issue(origin: &str, scope: Scope, scheme: Scheme, today: YearMonth, transaction: Option<Transaction>) -> Result<Self> {
+    fn issue(origin: &str, scheme: Scheme, today: YearMonth, transaction: Option<Transaction>) -> Result<Self> {
         Ok(Self::new(Fields {
             scheme,
             nonce: random()?,
             today,
             transaction,
-            scope,
-            scope_value: scope.derive(origin),
+            origin: origin.to_owned(),
+            context: None,
             bin: None,
         }))
+    }
+
+    /// Asks for the card's nullifier in `context` of this verifier, not in the whole origin.
+    #[must_use]
+    pub fn with_context(mut self, context: Context) -> Self {
+        self.fields.context = Some(context);
+        self
     }
 
     /// Asks for `disclosure`'s attributes of the card's range in the BIN table with `root`.
@@ -224,7 +223,7 @@ impl Challenge<Issued> {
             nonce,
             today,
             transaction,
-            scope,
+            ref context,
             bin,
             ..
         } = self.fields;
@@ -239,9 +238,12 @@ impl Challenge<Issued> {
             out.extend(t.amount_authorised);
             out.extend(t.currency_code);
         }
-        out.push(scope.kind());
-        if let Scope::Event(event) = scope {
-            out.extend(event);
+        match context {
+            Some(context) => {
+                out.push(context.byte_len.get());
+                out.extend(context.text.as_bytes());
+            }
+            None => out.push(NO_CONTEXT),
         }
         match bin {
             Some((root, disclosure)) => {
@@ -262,15 +264,13 @@ impl Challenge<Received> {
     /// Decodes the output of [`Challenge::to_bytes`] from the verifier at `origin`.
     ///
     /// Pass the origin the prover authenticated the verifier by, e.g. the TLS server name,
-    /// never one the verifier sent: the scope, and so the nullifier, derives from it. For
-    /// [`Scope::Unlinkable`], draws a random scope instead.
+    /// never one the verifier sent: the scope, and so the nullifier, derives from it.
     ///
     /// # Errors
     ///
-    /// - [`Error::Challenge`]: unknown scheme, scope or disclosure, the wrong length for them,
-    ///   or a BIN root that is not a field element.
+    /// - [`Error::Challenge`]: unknown scheme or disclosure, the wrong length for them, a
+    ///   context that is not UTF-8, or a BIN root that is not a field element.
     /// - [`Error::YearMonth`]: the month is invalid.
-    /// - [`Error::Rng`]: the OS random number generator failed.
     pub fn from_bytes(bytes: &[u8], origin: &str) -> Result<Self> {
         let mut rest = bytes;
 
@@ -290,12 +290,14 @@ impl Challenge<Received> {
             MASTERCARD_DDA => (Scheme::MastercardDda, None),
             _ => return Err(Error::Challenge("unknown scheme")),
         };
-        let [kind] = take(&mut rest)?;
-        let scope = match kind {
-            SCOPE_UNLINKABLE => Scope::Unlinkable,
-            SCOPE_VERIFIER => Scope::Verifier,
-            SCOPE_EVENT => Scope::Event(take(&mut rest)?),
-            _ => return Err(Error::Challenge("unknown scope")),
+        let [context_byte_len] = take(&mut rest)?;
+        let context = match context_byte_len {
+            NO_CONTEXT => None,
+            byte_len => {
+                let text = take_slice(&mut rest, byte_len.into())?;
+                let text = std::str::from_utf8(text).map_err(|_| Error::Challenge("context is not UTF-8"))?;
+                Some(Context::try_from(text)?)
+            }
         };
         let [bits] = take(&mut rest)?;
         let disclosure = Disclosure::from_bits(bits).ok_or(Error::Challenge("unknown disclosure"))?;
@@ -310,17 +312,13 @@ impl Challenge<Received> {
             return Err(Error::Challenge("trailing bytes"));
         }
 
-        let scope_value = match scope.derive(origin) {
-            Some(value) => value,
-            None => Fr::from_be_bytes_mod_order(&random::<LANE_BYTE_LEN>()?),
-        };
         Ok(Self::new(Fields {
             scheme,
             nonce,
             today,
             transaction,
-            scope,
-            scope_value: Some(scope_value),
+            origin: origin.to_owned(),
+            context,
             bin,
         }))
     }
@@ -355,10 +353,10 @@ impl<S> Challenge<S> {
         self.fields.transaction
     }
 
-    /// The nullifier the verifier asks for.
+    /// The context the verifier asks for the nullifier in; `None` for the whole origin.
     #[must_use]
-    pub fn scope(&self) -> Scope {
-        self.fields.scope
+    pub fn context(&self) -> Option<&Context> {
+        self.fields.context.as_ref()
     }
 
     /// The BIN table attributes the verifier asks for.
@@ -376,11 +374,10 @@ impl<S> Challenge<S> {
     /// The nullifier a card whose ICC public key has `icc_modulus` gives for this challenge.
     /// Anyone who has read the card's ICC certificate can compute it.
     ///
-    /// `None` for an issued [`Scope::Unlinkable`] challenge, whose scope the prover draws,
-    /// or for a modulus longer than the circuit's 186 bytes.
+    /// `None` for a modulus longer than the circuit's 186 bytes.
     #[must_use]
     pub fn nullifier_of(&self, icc_modulus: &[u8]) -> Option<Nullifier> {
-        nullifier::nullifier(icc_modulus, self.fields.scope_value?).map(Nullifier::from_field)
+        nullifier::nullifier(icc_modulus, self.fields.scope()).map(Nullifier::from_field)
     }
 
     pub(crate) fn fields(&self) -> &Fields {
@@ -398,4 +395,10 @@ fn take<const N: usize>(rest: &mut &[u8]) -> Result<[u8; N]> {
     let (head, tail) = rest.split_first_chunk::<N>().ok_or(Error::Challenge("truncated"))?;
     *rest = tail;
     Ok(*head)
+}
+
+fn take_slice<'a>(rest: &mut &'a [u8], byte_len: usize) -> Result<&'a [u8]> {
+    let (head, tail) = rest.split_at_checked(byte_len).ok_or(Error::Challenge("truncated"))?;
+    *rest = tail;
+    Ok(head)
 }

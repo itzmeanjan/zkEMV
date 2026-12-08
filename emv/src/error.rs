@@ -28,6 +28,10 @@ pub enum Error {
     #[error("malformed challenge: {0}")]
     Challenge(&'static str),
 
+    /// A context is empty or longer than 255 bytes.
+    #[error("a context must be 1 to 255 bytes")]
+    Context,
+
     /// The OS random number generator failed to draw a nonce.
     #[error("OS random number generator failed")]
     Rng(#[source] Box<dyn std::error::Error + Send + Sync>),
