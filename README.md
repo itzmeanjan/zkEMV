@@ -129,10 +129,10 @@ Keep the device's screen on for the whole run, with the screen off, Android thro
 
 | Environment | Circuit | Prove | Verify | Proof size |
 | --- | --- | --- | --- | --- |
-| Ubuntu 26.04 on Intel Core i7-1260P with 16 threads and 15GB RAM | `visa_fdda` | 621 ms | 81 ms | 613.6 KiB |
-| Ubuntu 26.04 on Intel Core i7-1260P with 16 threads and 15GB RAM | `mastercard_dda` | 782 ms | 83 ms | 636.4 KiB |
-| Android 16 on Samsung Galaxy S25 Ultra (Snapdragon 8 Elite) with 8 cores and 12GB RAM | `visa_fdda` | 660 ms | 85 ms | 616.6 KiB |
-| Android 16 on Samsung Galaxy S25 Ultra (Snapdragon 8 Elite) with 8 cores and 12GB RAM | `mastercard_dda` | 823 ms | 91 ms | 636.2 KiB |
+| Ubuntu 26.10 on Intel Core i7-1260P with 16 threads and 15GB RAM | `visa_fdda` | 817 ms | 84 ms | 635.7 KiB |
+| Ubuntu 26.10 on Intel Core i7-1260P with 16 threads and 15GB RAM | `mastercard_dda` | 816 ms | 86 ms | 635.3 KiB |
+| Android 17 on Samsung Galaxy S25 Ultra (Snapdragon 8 Elite) with 8 cores and 12GB RAM | `visa_fdda` | 590 ms | 90 ms | 633.2 KiB |
+| Android 17 on Samsung Galaxy S25 Ultra (Snapdragon 8 Elite) with 8 cores and 12GB RAM | `mastercard_dda` | 702 ms | 97 ms | 637.6 KiB |
 
 > [!IMPORTANT]
 > None of the devices were connected to direct power during the benchmark experiments.
