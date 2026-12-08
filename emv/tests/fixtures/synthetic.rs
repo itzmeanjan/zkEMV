@@ -79,7 +79,7 @@ struct BinAttributes {
 pub(crate) const KINDS: [Kind; 3] = [
     Kind {
         scheme: Scheme::VisaFdda,
-        package: "visa_fdda",
+        package: "visa/fdda",
         name: "visa_fdda",
         vectors: "vectors",
         aid: "A0000000031010",
@@ -97,7 +97,7 @@ pub(crate) const KINDS: [Kind; 3] = [
     },
     Kind {
         scheme: Scheme::MastercardDda,
-        package: "mastercard_dda",
+        package: "mastercard/dda",
         name: "mastercard_dda",
         vectors: "vectors",
         aid: "A0000000041010",
@@ -121,7 +121,7 @@ pub(crate) const KINDS: [Kind; 3] = [
     // the AIP, and the SDAD has Book 2's format 05.
     Kind {
         scheme: Scheme::VisaFdda,
-        package: "visa_fdda",
+        package: "visa/fdda",
         name: "visa_fdda_oda",
         vectors: "vectors_oda",
         aid: "A0000000031010",
