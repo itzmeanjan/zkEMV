@@ -56,10 +56,20 @@ When none is asked for, the BIN table is not checked against.
 `resources/data/bin-table.json` is such a table, built from a community-maintained BIN list[^binlist-data]; not authoritative.
 The verifier picks the table it trusts with pinned root; the prover needs that exact table to get a Merkle path to its BIN range.
 
-| Circuit | Scheme | Key widths in bits (CA / issuer / ICC) | Dynamic signature covers |
-| --- | --- | --- | --- |
-| `visa_fdda` | Visa fDDA | 1984 / 1408 / 1024 | `9F37 ‖ 9F02 ‖ 5F2A ‖ 9F69`[^9f69] |
-| `mastercard_dda` | Mastercard DDA | 1984 / 1920 / 1152 | `9F37` |
+The circuits are built from three Noir libraries in `circuits/`:
+
+- `emv` recovers the ICC public key from the CA key, as EMV Book 2[^emv-book2] sections 6.2 to 6.4 specify.
+- `dda` verifies the dynamic signature of DDA, Book 2 section 6.5.
+- `fdda` verifies the dynamic signature of fDDA, which also covers transaction data.
+
+`dda` and `fdda` are generic over the issuer and ICC key widths.
+Each circuit sets these widths and a bound on the static data, then calls one of the two libraries.
+The widths also set the lengths of the key remainders `92` and `9F48`, which Book 2 limits to 36 and 42 bytes.
+
+| Circuit | Path | Library | Scheme | Key widths in bits (CA / issuer / ICC) | Dynamic signature covers |
+| --- | --- | --- | --- | --- | --- |
+| `visa_fdda` | `circuits/visa/fdda` | `fdda` | Visa fDDA | 1984 / 1408 / 1024 | `9F37 ‖ 9F02 ‖ 5F2A ‖ 9F69`[^9f69] |
+| `mastercard_dda` | `circuits/mastercard/dda` | `dda` | Mastercard DDA | 1984 / 1920 / 1152 | `9F37` |
 
 ## Prerequisites
 
@@ -106,11 +116,11 @@ make bench-android
 
 ```bash
 visa_fdda
-  TOTAL CONSTRAINTS:      64,702  (2^15.98)
-  TOTAL WITNESSES:       112,016  (2^16.77)
+  TOTAL CONSTRAINTS:      83,566  (2^16.35)
+  TOTAL WITNESSES:       144,786  (2^17.14)
 mastercard_dda
-  TOTAL CONSTRAINTS:      93,054  (2^16.51)
-  TOTAL WITNESSES:       161,794  (2^17.30)
+  TOTAL CONSTRAINTS:      93,104  (2^16.51)
+  TOTAL WITNESSES:       161,844  (2^17.30)
 ```
 
 The benchmarks prove and verify each circuit's synthetic card tap data.
