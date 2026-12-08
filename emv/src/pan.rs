@@ -39,7 +39,11 @@ const PAN_PREFIX_BYTE_LEN: usize = PAN_PREFIX_DIGIT_COUNT / NIBBLES_PER_BYTE;
 pub(crate) fn prefix(card: &Card, ca_modulus: &[u8]) -> Result<u64> {
     let (issuer_cert, remainder, icc_cert) = match card {
         Card::VisaFdda(c) => (&c.issuer_pubkey_cert, &[][..], &c.icc_pubkey_cert),
-        Card::MastercardDda(c) => (&c.issuer_pubkey_cert, &c.issuer_pubkey_remainder[..], &c.icc_pubkey_cert),
+        Card::MastercardDda(c) => (
+            &c.certificates.issuer_pubkey_cert,
+            &c.certificates.issuer_pubkey_remainder[..],
+            &c.certificates.icc_pubkey_cert,
+        ),
     };
     let issuer = recover(issuer_cert, ca_modulus, FMT_ISSUER_CERT).ok_or(Error::Card("issuer certificate doesn't recover under the CA key"))?;
     let key_len = issuer.get(ISSUER_KEY_BYTE_LEN_OFFSET).copied().map(usize::from);

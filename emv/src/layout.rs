@@ -10,6 +10,8 @@ pub(crate) const DECIMAL_BASE: u64 = 10;
 pub(crate) const MAX_DECIMAL_DIGIT: u64 = DECIMAL_BASE - 1;
 
 pub(crate) const RSA_EXPONENT: u8 = 3;
+pub(crate) const ISSUER_PUBKEY_REMAINDER_MAX_BYTE_LEN: usize = 36;
+pub(crate) const ICC_PUBKEY_REMAINDER_MAX_BYTE_LEN: usize = 42;
 pub(crate) const RID_BYTE_LEN: usize = 5;
 pub(crate) const NONCE_BYTE_LEN: usize = 4;
 pub(crate) const AMOUNT_AUTHORISED_BYTE_LEN: usize = 6;

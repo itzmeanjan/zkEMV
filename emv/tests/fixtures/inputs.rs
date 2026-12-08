@@ -5,7 +5,7 @@ use num_bigint::BigUint;
 use serde_json::Value as Json;
 
 use crate::{
-    layout::BITS_PER_BYTE,
+    layout::{BITS_PER_BYTE, ICC_PUBKEY_REMAINDER_MAX_BYTE_LEN, ISSUER_PUBKEY_REMAINDER_MAX_BYTE_LEN},
     merkle,
     synthetic::{Kind, SyntheticTap},
 };
@@ -101,7 +101,30 @@ impl Inputs {
                 ));
                 [&issuer[..], &icc, &[static_data, sdad, ("card_auth_related_data", bytes(&tag(&tap, "9F69")))]].concat()
             }
-            Scheme::MastercardDda => [&issuer[..], &[("issuer_pubkey_remainder", bytes(&tag(&tap, "92")))], &icc, &[static_data, sdad]].concat(),
+            Scheme::MastercardDda => vec![
+                (
+                    "certificates",
+                    Value::Struct(
+                        "Certificates",
+                        vec![
+                            ("issuer_pubkey_cert", bytes(&tag(&tap, "90"))),
+                            (
+                                "issuer_pubkey_remainder",
+                                bytes(&zero_padded(tag(&tap, "92"), ISSUER_PUBKEY_REMAINDER_MAX_BYTE_LEN)),
+                            ),
+                            ("issuer_pubkey_exponent", int(tag(&tap, "9F32")[0])),
+                            ("icc_pubkey_cert", bytes(&tag(&tap, "9F46"))),
+                            (
+                                "icc_pubkey_remainder",
+                                bytes(&zero_padded(tag(&tap, "9F48"), ICC_PUBKEY_REMAINDER_MAX_BYTE_LEN)),
+                            ),
+                            ("icc_pubkey_exponent", int(tag(&tap, "9F47")[0])),
+                            static_data,
+                        ],
+                    ),
+                ),
+                sdad,
+            ],
         };
         params.push(("card", Value::Struct("Card", card)));
 
@@ -130,16 +153,13 @@ impl Inputs {
 
     /// A global per parameter, named after it. `nargo fmt` lays it out.
     pub(crate) fn to_noir(&self) -> String {
-        let mut emv_types: Vec<&str> = self
-            .params
-            .iter()
-            .filter(|(name, _)| *name != "card")
-            .map(|(_, value)| match value {
-                Value::Struct(ty, _) => *ty,
-                _ => unreachable!("parameters are structs"),
-            })
-            .collect();
+        let mut emv_types = Vec::new();
+        for (_, value) in &self.params {
+            value.struct_types(&mut emv_types);
+        }
+        emv_types.retain(|ty| *ty != "Card");
         emv_types.sort_unstable();
+        emv_types.dedup();
         let icc_modulus = bytes(&self.icc_modulus);
 
         let mut lines = vec![
@@ -160,6 +180,15 @@ impl Inputs {
 }
 
 impl Value {
+    fn struct_types(&self, out: &mut Vec<&'static str>) {
+        if let Self::Struct(ty, fields) = self {
+            out.push(*ty);
+            for (_, value) in fields {
+                value.struct_types(out);
+            }
+        }
+    }
+
     fn noir(&self) -> String {
         match self {
             Self::Bool(b) => b.to_string(),
@@ -196,6 +225,11 @@ fn tag(tap: &Json, name: &str) -> Vec<u8> {
 
 fn bytes_of(json: &Json) -> Vec<u8> {
     json.as_array().unwrap().iter().map(|b| u8::try_from(b.as_u64().unwrap()).unwrap()).collect()
+}
+
+fn zero_padded(mut b: Vec<u8>, len: usize) -> Vec<u8> {
+    b.resize(len, 0);
+    b
 }
 
 fn bytes(b: &[u8]) -> Value {

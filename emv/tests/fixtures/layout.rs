@@ -6,6 +6,8 @@ pub(crate) const NIBBLE_PAD: char = 'F';
 pub(crate) const DECIMAL_BASE: u32 = 10;
 
 pub(crate) const RSA_EXPONENT: u8 = 3;
+pub(crate) const ISSUER_PUBKEY_REMAINDER_MAX_BYTE_LEN: usize = 36;
+pub(crate) const ICC_PUBKEY_REMAINDER_MAX_BYTE_LEN: usize = 42;
 pub(crate) const HASH_ALG_SHA1: u8 = 0x01;
 pub(crate) const PK_ALG_RSA: u8 = 0x01;
 
