@@ -53,19 +53,12 @@ pub(crate) fn input_map(abi: &Abi, challenge: &Fields, ca_modulus: &[u8], scope:
     let scheme = challenge.scheme;
     let mut map = public_input_map(challenge, ca_modulus, scope)?;
     map.insert("bin_membership".to_owned(), membership(bin));
-    let (issuer_cert, icc_cert) = match card {
-        Card::VisaFdda(c) => (&c.issuer_pubkey_cert, &c.icc_pubkey_cert),
-        Card::MastercardDda(c) => (&c.certificates.issuer_pubkey_cert, &c.certificates.icc_pubkey_cert),
-    };
+    let (issuer_cert, icc_cert) = (&card.certificates().issuer_pubkey_cert, &card.certificates().icc_pubkey_cert);
     expect_len("issuer_pubkey_cert", issuer_cert, scheme.ca_pubkey_byte_len())?;
     expect_len("icc_pubkey_cert", icc_cert, scheme.issuer_pubkey_byte_len())?;
     let card = match card {
         Card::VisaFdda(c) => record([
-            ("issuer_pubkey_cert", bytes(&c.issuer_pubkey_cert)),
-            ("issuer_pubkey_exponent", field(c.issuer_pubkey_exponent.into())),
-            ("icc_pubkey_cert", bytes(&c.icc_pubkey_cert)),
-            ("icc_pubkey_exponent", field(c.icc_pubkey_exponent.into())),
-            ("static_data_to_authenticate", static_data(abi, &c.static_data_to_authenticate)?),
+            ("certificates", certificates(abi, scheme, &c.certificates)?),
             ("signed_dynamic_app_data", bytes(&c.signed_dynamic_app_data)),
             ("card_auth_related_data", bytes(&c.card_auth_related_data)),
         ]),
@@ -109,7 +102,7 @@ pub(crate) fn public_inputs(abi: &Abi, map: &InputMap) -> Result<Vec<FieldElemen
     Ok(out)
 }
 
-/// The circuit's `card.static_data_to_authenticate` bounded vector: `data`, zero-padded, and its
+/// The circuit's `card.certificates.static_data_to_authenticate` bounded vector: `data`, zero-padded, and its
 /// length.
 fn static_data(abi: &Abi, data: &[u8]) -> Result<InputValue> {
     let capacity = static_data_capacity(abi)?;
@@ -126,11 +119,11 @@ fn zero_padded(data: &[u8], len: usize) -> Vec<u8> {
     padded
 }
 
-/// The storage length of the circuit's `card.static_data_to_authenticate` bounded vector.
+/// The storage length of the circuit's `card.certificates.static_data_to_authenticate` bounded vector.
 fn static_data_capacity(abi: &Abi) -> Result<usize> {
     let card = abi.parameters.iter().find(|p| p.name == "card").map(|p| &p.typ);
     match card
-        .map(|t| field_type(t, "certificates").unwrap_or(t))
+        .and_then(|t| field_type(t, "certificates"))
         .and_then(|t| field_type(t, "static_data_to_authenticate"))
         .and_then(|t| field_type(t, "storage"))
     {

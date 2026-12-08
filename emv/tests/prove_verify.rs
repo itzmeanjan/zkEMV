@@ -93,7 +93,7 @@ fn visa_card_with_static_data_proves_and_verifies() {
     let received = receive(&issued);
     let (ca, card) = tap_fixture(&received, "visa_fdda_oda");
     let Card::VisaFdda(visa) = &card else { unreachable!() };
-    assert!(!visa.static_data_to_authenticate.is_empty());
+    assert!(!visa.certificates.static_data_to_authenticate.is_empty());
     let proof = keys(Scheme::VisaFdda).0.prove(&received, &ca, &card, Some(bins())).unwrap();
     let verified = keys(Scheme::VisaFdda).1.verify(issued, &ca, &proof).unwrap();
     assert_eq!(verified.nullifier, expected);
@@ -331,7 +331,7 @@ fn visa_static_data_over_the_bound_is_an_error() {
     let challenge = receive(&issue(Scheme::VisaFdda, today()));
     let (ca, mut card) = tap(&challenge);
     let Card::VisaFdda(c) = &mut card else { unreachable!() };
-    c.static_data_to_authenticate = vec![0; 257];
+    c.certificates.static_data_to_authenticate = vec![0; 257];
     let err = keys(Scheme::VisaFdda).0.prove(&challenge, &ca, &card, None).unwrap_err();
     assert!(matches!(err, Error::Card(_)), "{err}");
 }

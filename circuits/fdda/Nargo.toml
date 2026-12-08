@@ -1,0 +1,10 @@
+[package]
+name = "fdda"
+type = "lib"
+version = "0.1.0"
+authors = ["Anjan Roy <hello@itzmeanjan.in>"]
+compiler_version = ">=1.0.0"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+emv = { path = "../emv" }

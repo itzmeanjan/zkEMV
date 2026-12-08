@@ -109,14 +109,14 @@ fn tampered_signed_dynamic_app_data_fails() {
 #[test(should_fail)]
 fn tampered_icc_pubkey_cert_fails() {
     let mut card = CARD;
-    card.icc_pubkey_cert[64] ^= 1;
+    card.certificates.icc_pubkey_cert[64] ^= 1;
     let _ = main(TRUST_ANCHORS, CHALLENGE, TRANSACTION, card, BIN_MEMBERSHIP);
 }
 
 #[test(should_fail)]
 fn tampered_issuer_pubkey_cert_fails() {
     let mut card = CARD;
-    card.issuer_pubkey_cert[64] ^= 1;
+    card.certificates.issuer_pubkey_cert[64] ^= 1;
     let _ = main(TRUST_ANCHORS, CHALLENGE, TRANSACTION, card, BIN_MEMBERSHIP);
 }
 
@@ -130,14 +130,14 @@ fn wrong_ca_key_fails() {
 #[test(should_fail_with = "issuer exponent must be 3")]
 fn wrong_issuer_pubkey_exponent_fails() {
     let mut card = CARD;
-    card.issuer_pubkey_exponent = 1;
+    card.certificates.issuer_pubkey_exponent = 1;
     let _ = main(TRUST_ANCHORS, CHALLENGE, TRANSACTION, card, BIN_MEMBERSHIP);
 }
 
 #[test(should_fail_with = "ICC exponent must be 3")]
 fn wrong_icc_pubkey_exponent_fails() {
     let mut card = CARD;
-    card.icc_pubkey_exponent = 1;
+    card.certificates.icc_pubkey_exponent = 1;
     let _ = main(TRUST_ANCHORS, CHALLENGE, TRANSACTION, card, BIN_MEMBERSHIP);
 }
 
@@ -150,7 +150,7 @@ fn expired_fails() {
 
 #[test]
 fn tap_with_static_data_verifies() {
-    assert(vectors_oda::CARD.static_data_to_authenticate.len() > 0);
+    assert(vectors_oda::CARD.certificates.static_data_to_authenticate.len() > 0);
     let revealed = main(
         vectors_oda::TRUST_ANCHORS,
         vectors_oda::CHALLENGE,
@@ -164,7 +164,7 @@ fn tap_with_static_data_verifies() {
 #[test(should_fail_with = "recovered hash mismatch")]
 fn tampered_static_data_fails() {
     let mut card = vectors_oda::CARD;
-    card.static_data_to_authenticate.set(0, card.static_data_to_authenticate.get(0) ^ 1);
+    card.certificates.static_data_to_authenticate.set(0, card.certificates.static_data_to_authenticate.get(0) ^ 1);
     let _ = main(
         vectors_oda::TRUST_ANCHORS,
         vectors_oda::CHALLENGE,
@@ -177,7 +177,7 @@ fn tampered_static_data_fails() {
 #[test(should_fail_with = "recovered hash mismatch")]
 fn dropped_static_data_fails() {
     let mut card = vectors_oda::CARD;
-    let _ = card.static_data_to_authenticate.pop();
+    let _ = card.certificates.static_data_to_authenticate.pop();
     let _ = main(
         vectors_oda::TRUST_ANCHORS,
         vectors_oda::CHALLENGE,
@@ -190,6 +190,20 @@ fn dropped_static_data_fails() {
 #[test(should_fail_with = "recovered hash mismatch")]
 fn static_data_on_a_tap_without_any_fails() {
     let mut card = CARD;
-    card.static_data_to_authenticate.push(0x82);
+    card.certificates.static_data_to_authenticate.push(0x82);
+    let _ = main(TRUST_ANCHORS, CHALLENGE, TRANSACTION, card, BIN_MEMBERSHIP);
+}
+
+#[test(should_fail_with = "key remainder padding is not zero")]
+fn nonzero_issuer_pubkey_remainder_padding_fails() {
+    let mut card = CARD;
+    card.certificates.issuer_pubkey_remainder[0] = 1;
+    let _ = main(TRUST_ANCHORS, CHALLENGE, TRANSACTION, card, BIN_MEMBERSHIP);
+}
+
+#[test(should_fail_with = "key remainder padding is not zero")]
+fn nonzero_icc_pubkey_remainder_padding_fails() {
+    let mut card = CARD;
+    card.certificates.icc_pubkey_remainder[41] = 1;
     let _ = main(TRUST_ANCHORS, CHALLENGE, TRANSACTION, card, BIN_MEMBERSHIP);
 }

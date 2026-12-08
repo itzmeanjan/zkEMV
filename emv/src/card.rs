@@ -13,17 +13,8 @@ pub enum Card {
 /// Card data for [`Scheme::VisaFdda`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VisaFdda {
-    /// `90`, from READ RECORD. As long as the CA modulus.
-    pub issuer_pubkey_cert: Vec<u8>,
-    /// `9F32`, from READ RECORD. Must be 3.
-    pub issuer_pubkey_exponent: u8,
-    /// `9F46`, from READ RECORD. As long as the issuer modulus.
-    pub icc_pubkey_cert: Vec<u8>,
-    /// `9F47`, from READ RECORD. Must be 3.
-    pub icc_pubkey_exponent: u8,
-    /// Static data to be authenticated, as for [`MastercardDda`]. Empty on cards whose AFL marks
-    /// no record for offline data authentication and that have no `9F4A`.
-    pub static_data_to_authenticate: Vec<u8>,
+    /// The certificates and static data that certify the ICC key.
+    pub certificates: Certificates,
     /// `9F4B`, from the GPO response. As long as the ICC modulus.
     pub signed_dynamic_app_data: Vec<u8>,
     /// `9F69`, from the GPO response. The circuit's `CARD_AUTH_RELATED_DATA_BYTE_LEN` bytes.
@@ -67,6 +58,13 @@ impl Card {
         match self {
             Self::VisaFdda(_) => Scheme::VisaFdda,
             Self::MastercardDda(_) => Scheme::MastercardDda,
+        }
+    }
+
+    pub(crate) fn certificates(&self) -> &Certificates {
+        match self {
+            Self::VisaFdda(c) => &c.certificates,
+            Self::MastercardDda(c) => &c.certificates,
         }
     }
 }
