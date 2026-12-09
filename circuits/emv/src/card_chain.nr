@@ -150,13 +150,8 @@ pub struct CaKey {
     key: RsaKey<CA_PUBKEY_BYTE_LEN>,
 }
 
-pub struct RecoveredIssuerCert {
+pub struct IssuerPubkeyCertRecoveredData {
     bytes: [u8; CA_PUBKEY_BYTE_LEN],
-}
-
-pub struct IssuerCert<let K: u32> {
-    modulus: [u8; K],
-    issuer_id: [u8; ISSUER_ID_BYTE_LEN],
 }
 
 pub struct IssuerKey<let K: u32> {
@@ -164,14 +159,9 @@ pub struct IssuerKey<let K: u32> {
     issuer_id: [u8; ISSUER_ID_BYTE_LEN],
 }
 
-pub struct RecoveredIccCert<let L: u32> {
+pub struct IccPubkeyCertRecoveredData<let L: u32> {
     bytes: [u8; L],
     issuer_id: [u8; ISSUER_ID_BYTE_LEN],
-}
-
-pub struct IccCert<let K: u32> {
-    modulus: [u8; K],
-    pan: [u8; PAN_BYTE_LEN],
 }
 
 pub struct IccKey<let K: u32> {
@@ -180,7 +170,7 @@ pub struct IccKey<let K: u32> {
     pan: [u8; PAN_BYTE_LEN],
 }
 
-pub struct RecoveredSdad<let K: u32> {
+pub struct SdadRecoveredData<let K: u32> {
     bytes: [u8; K],
     icc_modulus: [u8; K],
     pan: [u8; PAN_BYTE_LEN],
@@ -197,14 +187,14 @@ impl CaKey {
         CaKey { key: RsaKey::<CA_PUBKEY_BYTE_LEN>::from_limbs(n) }
     }
 
-    pub fn recover_issuer_cert(self, cert: [u8; CA_PUBKEY_BYTE_LEN]) -> RecoveredIssuerCert {
-        RecoveredIssuerCert { bytes: self.key.recover(cert) }
+    pub fn recover_data_from_issuer_pubkey_cert(self, cert: [u8; CA_PUBKEY_BYTE_LEN]) -> IssuerPubkeyCertRecoveredData {
+        IssuerPubkeyCertRecoveredData { bytes: self.key.recover(cert) }
     }
 }
 
-impl RecoveredIssuerCert {
-    /// Book 2 table 6.
-    pub fn verify<let K: u32, let REM: u32>(self, remainder: [u8; REM], exponent: u8, today: u32) -> IssuerCert<K> {
+impl IssuerPubkeyCertRecoveredData {
+    /// Book 2 section 6.3, table 13.
+    pub fn retrieve_issuer_pubkey<let K: u32, let REM: u32>(self, remainder: [u8; REM], exponent: u8, today: u32) -> IssuerKey<K> {
         let m = self.bytes;
         assert_envelope(m, [FMT_ISSUER_CERT]);
         assert_eq(m[ISSUER_HASH_ALG_OFFSET], HASH_ALG_SHA1, "issuer certificate hash algorithm is not SHA-1");
@@ -217,25 +207,26 @@ impl RecoveredIssuerCert {
         assert_hash(m, sha1::digest_words(input));
 
         assert_not_expired(bytes::read(m, ISSUER_EXPIRY_OFFSET), today);
-        IssuerCert { modulus: assemble_modulus::<_, K, REM, ISSUER_KEY_OFFSET>(m, remainder), issuer_id: bytes::read(m, ISSUER_ID_OFFSET) }
-    }
-}
-
-impl<let K: u32> IssuerCert<K> {
-    pub fn key(self) -> IssuerKey<K> {
-        IssuerKey { key: RsaKey::from_be_bytes(self.modulus), issuer_id: self.issuer_id }
+        let modulus = assemble_modulus::<_, K, REM, ISSUER_KEY_OFFSET>(m, remainder);
+        IssuerKey { key: RsaKey::from_be_bytes(modulus), issuer_id: bytes::read(m, ISSUER_ID_OFFSET) }
     }
 }
 
 impl<let K: u32> IssuerKey<K> {
-    pub fn recover_icc_cert(self, cert: [u8; K]) -> RecoveredIccCert<K> {
-        RecoveredIccCert { bytes: self.key.recover(cert), issuer_id: self.issuer_id }
+    pub fn recover_data_from_icc_pubkey_cert(self, cert: [u8; K]) -> IccPubkeyCertRecoveredData<K> {
+        IccPubkeyCertRecoveredData { bytes: self.key.recover(cert), issuer_id: self.issuer_id }
     }
 }
 
-impl<let L: u32> RecoveredIccCert<L> {
-    /// Book 2 table 14. With no static data (`S = 0`) the cheaper fixed-length hash is used.
-    pub fn verify<let K: u32, let REM: u32, let S: u32>(self, remainder: [u8; REM], exponent: u8, static_data: BoundedVec<u8, S>, today: u32) -> IccCert<K> {
+impl<let L: u32> IccPubkeyCertRecoveredData<L> {
+    /// Book 2 section 6.4, table 14. With no static data (`S = 0`) the cheaper fixed-length hash is used.
+    pub fn retrieve_icc_pubkey<let K: u32, let REM: u32, let S: u32>(
+        self,
+        remainder: [u8; REM],
+        exponent: u8,
+        static_data: BoundedVec<u8, S>,
+        today: u32,
+    ) -> IccKey<K> {
         let m = self.bytes;
         assert_envelope(m, [FMT_ICC_CERT]);
         assert_eq(m[ICC_HASH_ALG_OFFSET], HASH_ALG_SHA1, "ICC certificate hash algorithm is not SHA-1");
@@ -255,26 +246,21 @@ impl<let L: u32> RecoveredIccCert<L> {
         let pan = bytes::read(m, ICC_PAN_OFFSET);
         assert_issuer_id_matches_pan(self.issuer_id, pan);
         assert_not_expired(bytes::read(m, ICC_EXPIRY_OFFSET), today);
-        IccCert { modulus: assemble_modulus::<_, K, REM, ICC_KEY_OFFSET>(m, remainder), pan }
-    }
-}
-
-impl<let K: u32> IccCert<K> {
-    pub fn key(self) -> IccKey<K> {
-        IccKey { key: RsaKey::from_be_bytes(self.modulus), modulus: self.modulus, pan: self.pan }
+        let modulus = assemble_modulus::<_, K, REM, ICC_KEY_OFFSET>(m, remainder);
+        IccKey { key: RsaKey::from_be_bytes(modulus), modulus, pan }
     }
 }
 
 impl<let K: u32> IccKey<K> {
-    pub fn recover_sdad(self, sdad: [u8; K]) -> RecoveredSdad<K> {
-        RecoveredSdad { bytes: self.key.recover(sdad), icc_modulus: self.modulus, pan: self.pan }
+    pub fn recover_data_from_sdad(self, sdad: [u8; K]) -> SdadRecoveredData<K> {
+        SdadRecoveredData { bytes: self.key.recover(sdad), icc_modulus: self.modulus, pan: self.pan }
     }
 }
 
-impl<let K: u32> RecoveredSdad<K> {
-    /// Book 2 table 17, in any of `formats`. The hashed span is fixed, so the dynamic data length is
+impl<let K: u32> SdadRecoveredData<K> {
+    /// Book 2 section 6.5.2, table 17, in any of `formats`. The hashed span is fixed, so the dynamic data length is
     /// only bounds-checked.
-    pub fn verify<let F: u32, let T: u32>(self, formats: [u8; F], terminal_data: [u8; T]) -> AuthenticatedCard<K> {
+    pub fn verify_dynamic_signature<let F: u32, let T: u32>(self, formats: [u8; F], terminal_data: [u8; T]) -> AuthenticatedCard<K> {
         let m = self.bytes;
         assert_envelope(m, formats);
         assert_eq(m[SDAD_HASH_ALG_OFFSET], HASH_ALG_SHA1, "signed data hash algorithm is not SHA-1");

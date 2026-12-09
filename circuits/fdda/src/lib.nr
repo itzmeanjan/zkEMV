@@ -3,13 +3,11 @@ use emv::{AMOUNT_AUTHORISED_BYTE_LEN, BinMembership, Certificates, Challenge, co
 pub global VISA_FMT_SDAD_FDDA: u8 = 0x95;
 pub global CARD_AUTH_RELATED_DATA_BYTE_LEN: u32 = 7;
 
-/// Visa fDDA's card also signs these.
 pub struct Transaction {
     pub amount_authorised: [u8; AMOUNT_AUTHORISED_BYTE_LEN],
     pub currency_code: [u8; CURRENCY_CODE_BYTE_LEN],
 }
 
-/// The card's data from the tap.
 pub struct Card<let ISSUER_PUBKEY_BYTE_LEN: u32, let ISSUER_PUBKEY_REMAINDER_BYTE_LEN: u32, let ICC_PUBKEY_BYTE_LEN: u32, let ICC_PUBKEY_REMAINDER_BYTE_LEN: u32, let STATIC_DATA_MAX_BYTE_LEN: u32> {
     pub certificates: Certificates<ISSUER_PUBKEY_BYTE_LEN, ISSUER_PUBKEY_REMAINDER_BYTE_LEN, ICC_PUBKEY_BYTE_LEN, ICC_PUBKEY_REMAINDER_BYTE_LEN, STATIC_DATA_MAX_BYTE_LEN>,
     pub signed_dynamic_app_data: [u8; ICC_PUBKEY_BYTE_LEN],
@@ -34,7 +32,7 @@ pub fn verify<let ISSUER_PUBKEY_BYTE_LEN: u32, let ISSUER_PUBKEY_REMAINDER_BYTE_
     card
         .certificates
         .icc_key(trust_anchors.ca_modulus, challenge.today_yymm)
-        .recover_sdad(card.signed_dynamic_app_data)
-        .verify([VISA_FMT_SDAD_FDDA, FMT_SDAD_DDA], terminal_data)
+        .recover_data_from_sdad(card.signed_dynamic_app_data)
+        .verify_dynamic_signature([VISA_FMT_SDAD_FDDA, FMT_SDAD_DDA], terminal_data)
         .reveal(trust_anchors.bin_root, challenge, bin_membership)
 }

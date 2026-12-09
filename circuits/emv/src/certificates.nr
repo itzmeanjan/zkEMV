@@ -26,12 +26,10 @@ impl<let ISSUER_PUBKEY_BYTE_LEN: u32, let ISSUER_PUBKEY_REMAINDER_BYTE_LEN: u32,
         let issuer_pubkey_remainder: [u8; ISSUER_PUBKEY_REMAINDER_BYTE_LEN] = remainder(self.issuer_pubkey_remainder);
         let icc_pubkey_remainder: [u8; ICC_PUBKEY_REMAINDER_BYTE_LEN] = remainder(self.icc_pubkey_remainder);
         CaKey::from_limbs(ca_modulus)
-            .recover_issuer_cert(self.issuer_pubkey_cert)
-            .verify::<ISSUER_PUBKEY_BYTE_LEN, _>(issuer_pubkey_remainder, self.issuer_pubkey_exponent, today_yymm)
-            .key()
-            .recover_icc_cert(self.icc_pubkey_cert)
-            .verify::<ICC_PUBKEY_BYTE_LEN, _, _>(icc_pubkey_remainder, self.icc_pubkey_exponent, self.static_data_to_authenticate, today_yymm)
-            .key()
+            .recover_data_from_issuer_pubkey_cert(self.issuer_pubkey_cert)
+            .retrieve_issuer_pubkey::<ISSUER_PUBKEY_BYTE_LEN, _>(issuer_pubkey_remainder, self.issuer_pubkey_exponent, today_yymm)
+            .recover_data_from_icc_pubkey_cert(self.icc_pubkey_cert)
+            .retrieve_icc_pubkey::<ICC_PUBKEY_BYTE_LEN, _, _>(icc_pubkey_remainder, self.icc_pubkey_exponent, self.static_data_to_authenticate, today_yymm)
     }
 }
 
