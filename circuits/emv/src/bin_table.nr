@@ -6,11 +6,14 @@ pub global TREE_DEPTH: u32 = 24;
 global PAN_PREFIX_DIGIT_COUNT: u32 = 12;
 global PAN_PREFIX_BYTE_LEN: u32 = PAN_PREFIX_DIGIT_COUNT / NIBBLES_PER_BYTE;
 global COUNTRY_CODE_DIGIT_COUNT: u32 = 3;
-global CARD_TYPE_COUNT: u64 = 3;
+pub global CARD_TYPE_UNDISCLOSED: Field = 0;
+pub global CARD_TYPE_CREDIT: Field = CARD_TYPE_UNDISCLOSED + 1;
+pub global CARD_TYPE_DEBIT: Field = CARD_TYPE_CREDIT + 1;
+pub global CARD_TYPE_PREPAID: Field = CARD_TYPE_DEBIT + 1;
 
 global PAN_PREFIX_BIT_LEN: u32 = bit_length(pow10(PAN_PREFIX_DIGIT_COUNT) - 1);
 global COUNTRY_CODE_BIT_LEN: u32 = bit_length(pow10(COUNTRY_CODE_DIGIT_COUNT) - 1);
-global CARD_TYPE_BIT_LEN: u32 = bit_length(CARD_TYPE_COUNT);
+global CARD_TYPE_BIT_LEN: u32 = bit_length(CARD_TYPE_PREPAID as u64);
 global BRAND_CODE_BIT_LEN: u32 = BITS_PER_BYTE;
 global COMMERCIAL_FLAG_BIT_LEN: u32 = 1;
 global LEAF_VERSION: Field = 1;
@@ -27,7 +30,6 @@ pub struct BinMembership {
     pub high: Field,
     /// ISO 3166-1 numeric.
     pub country: Field,
-    /// Credit 1, debit 2, prepaid 3.
     pub card_type: Field,
     /// Index in the table's brand list, plus 1.
     pub brand: Field,
@@ -72,7 +74,7 @@ pub fn bin_attributes(pan: [u8; PAN_BYTE_LEN], root: Field, disclose: u8, m: Bin
         card_type: if select[DISCLOSE_CARD_TYPE_BIT_INDEX] {
             m.card_type
         } else {
-            0
+            CARD_TYPE_UNDISCLOSED
         },
         brand: if select[DISCLOSE_BRAND_BIT_INDEX] {
             m.brand
