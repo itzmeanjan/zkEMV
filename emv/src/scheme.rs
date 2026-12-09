@@ -2,7 +2,7 @@ use noirc_abi::Abi;
 
 use crate::{
     Error, Result,
-    layout::{BITS_PER_BYTE, RID_BYTE_LEN},
+    layout::{BITS_PER_BYTE, ICC_PUBKEY_REMAINDER_MAX_BYTE_LEN, ISSUER_PUBKEY_REMAINDER_MAX_BYTE_LEN, RID_BYTE_LEN},
 };
 
 /// The circuits' `CA_PUBKEY_BIT_LEN` and each one's `ISSUER_PUBKEY_BIT_LEN` and `ICC_PUBKEY_BIT_LEN`.
@@ -61,6 +61,22 @@ impl Scheme {
 
     pub(crate) const fn issuer_pubkey_byte_len(self) -> usize {
         self.issuer_pubkey_bit_len() / BITS_PER_BYTE
+    }
+
+    const fn icc_pubkey_byte_len(self) -> usize {
+        self.icc_pubkey_bit_len() / BITS_PER_BYTE
+    }
+
+    pub(crate) const fn issuer_pubkey_remainder_byte_len(self) -> usize {
+        self.issuer_pubkey_byte_len()
+            .saturating_add(ISSUER_PUBKEY_REMAINDER_MAX_BYTE_LEN)
+            .saturating_sub(self.ca_pubkey_byte_len())
+    }
+
+    pub(crate) const fn icc_pubkey_remainder_byte_len(self) -> usize {
+        self.icc_pubkey_byte_len()
+            .saturating_add(ICC_PUBKEY_REMAINDER_MAX_BYTE_LEN)
+            .saturating_sub(self.issuer_pubkey_byte_len())
     }
 
     /// `main`'s parameters, in order.

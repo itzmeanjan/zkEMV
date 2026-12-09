@@ -1,4 +1,4 @@
-use crate::bin_table::{bin_attributes, BinMembership, leaf, root_of, TREE_DEPTH};
+use crate::bin_table::{bin_attributes, BinMembership, CARD_TYPE_DEBIT, CARD_TYPE_PREPAID, CARD_TYPE_UNDISCLOSED, leaf, root_of, TREE_DEPTH};
 use poseidon::poseidon2::Poseidon2;
 
 fn empty_roots() -> [Field; TREE_DEPTH] {
@@ -11,11 +11,29 @@ fn empty_roots() -> [Field; TREE_DEPTH] {
 
 /// 457100 split around 45710040, as in the repository's BIN table.
 fn parent() -> BinMembership {
-    BinMembership { low: 457100000000, high: 457100399999, country: 208, card_type: 2, brand: 2, commercial: false, slot: 0, siblings: empty_roots() }
+    BinMembership {
+        low: 457100000000,
+        high: 457100399999,
+        country: 208,
+        card_type: CARD_TYPE_DEBIT,
+        brand: 2,
+        commercial: false,
+        slot: 0,
+        siblings: empty_roots(),
+    }
 }
 
 fn child() -> BinMembership {
-    BinMembership { low: 457100400000, high: 457100409999, country: 208, card_type: 3, brand: 1, commercial: true, slot: 1, siblings: empty_roots() }
+    BinMembership {
+        low: 457100400000,
+        high: 457100409999,
+        country: 208,
+        card_type: CARD_TYPE_PREPAID,
+        brand: 1,
+        commercial: true,
+        slot: 1,
+        siblings: empty_roots(),
+    }
 }
 
 /// Both ranges in slots 0 and 1.
@@ -33,7 +51,8 @@ global ALL: u8 = 0xF;
 /// The `emv` crate's `leaf_layout` and `root_known_answer` give the same values.
 #[test]
 fn known_answer() {
-    let m = BinMembership { low: 1, high: 999999999999, country: 999, card_type: 3, brand: 7, commercial: true, slot: 5, siblings: empty_roots() };
+    let m =
+        BinMembership { low: 1, high: 999999999999, country: 999, card_type: CARD_TYPE_PREPAID, brand: 7, commercial: true, slot: 5, siblings: empty_roots() };
     assert_eq(leaf(m), 0x307fe7e8d4a50fff0000000001);
     assert_eq(root_of(leaf(m), m.slot, m.siblings), 0x297d4dd4a82f4c56e9367532bd636f3a617638f25392938f317fbc4af114147a);
 }
@@ -42,9 +61,9 @@ fn known_answer() {
 fn discloses_what_is_selected() {
     let (_, c, root) = with_paths();
     let all = bin_attributes(PAN_IN_CHILD, root, ALL, c);
-    assert_eq((all.country, all.card_type, all.brand, all.commercial), (208, 3, 1, true));
+    assert_eq((all.country, all.card_type, all.brand, all.commercial), (208, CARD_TYPE_PREPAID, 1, true));
     let some = bin_attributes(PAN_IN_CHILD, root, 2, c);
-    assert_eq((some.country, some.card_type, some.brand, some.commercial), (0, 3, 0, false));
+    assert_eq((some.country, some.card_type, some.brand, some.commercial), (0, CARD_TYPE_PREPAID, 0, false));
 }
 
 #[test]
@@ -72,9 +91,9 @@ fn range_bounds_are_inclusive() {
 
 #[test]
 fn nothing_disclosed_checks_nothing() {
-    let zero = BinMembership { low: 0, high: 0, country: 0, card_type: 0, brand: 0, commercial: false, slot: 0, siblings: [0; TREE_DEPTH] };
+    let zero = BinMembership { low: 0, high: 0, country: 0, card_type: CARD_TYPE_UNDISCLOSED, brand: 0, commercial: false, slot: 0, siblings: [0; TREE_DEPTH] };
     let a = bin_attributes([0xFF; 10], 12345, 0, zero);
-    assert_eq((a.country, a.card_type, a.brand, a.commercial), (0, 0, 0, false));
+    assert_eq((a.country, a.card_type, a.brand, a.commercial), (0, CARD_TYPE_UNDISCLOSED, 0, false));
 }
 
 #[test(should_fail_with = "range is not in the BIN table")]
@@ -86,7 +105,7 @@ fn wrong_root_fails() {
 #[test(should_fail_with = "range is not in the BIN table")]
 fn changed_attribute_fails() {
     let (_, mut c, root) = with_paths();
-    c.card_type = 2;
+    c.card_type = CARD_TYPE_DEBIT;
     let _ = bin_attributes(PAN_IN_CHILD, root, ALL, c);
 }
 

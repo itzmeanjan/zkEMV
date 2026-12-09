@@ -6,7 +6,12 @@ use num_bigint::BigUint;
 use num_integer::Integer;
 use provekit_common::{FieldElement, NoirElement, utils::noir_to_native};
 
-use crate::{Card, Error, Result, bin_table::Membership, challenge::Fields};
+use crate::{
+    Card, Certificates, Error, Result, Scheme,
+    bin_table::Membership,
+    challenge::Fields,
+    layout::{ICC_PUBKEY_REMAINDER_MAX_BYTE_LEN, ISSUER_PUBKEY_REMAINDER_MAX_BYTE_LEN},
+};
 
 /// The circuits' `LIMB_BIT_LEN`.
 const LIMB_BIT_LEN: usize = 120;
@@ -48,34 +53,42 @@ pub(crate) fn input_map(abi: &Abi, challenge: &Fields, ca_modulus: &[u8], scope:
     let scheme = challenge.scheme;
     let mut map = public_input_map(challenge, ca_modulus, scope)?;
     map.insert("bin_membership".to_owned(), membership(bin));
-    let (issuer_cert, icc_cert) = match card {
-        Card::VisaFdda(c) => (&c.issuer_pubkey_cert, &c.icc_pubkey_cert),
-        Card::MastercardDda(c) => (&c.issuer_pubkey_cert, &c.icc_pubkey_cert),
-    };
+    let (issuer_cert, icc_cert) = (&card.certificates().issuer_pubkey_cert, &card.certificates().icc_pubkey_cert);
     expect_len("issuer_pubkey_cert", issuer_cert, scheme.ca_pubkey_byte_len())?;
     expect_len("icc_pubkey_cert", icc_cert, scheme.issuer_pubkey_byte_len())?;
     let card = match card {
         Card::VisaFdda(c) => record([
-            ("issuer_pubkey_cert", bytes(&c.issuer_pubkey_cert)),
-            ("issuer_pubkey_exponent", field(c.issuer_pubkey_exponent.into())),
-            ("icc_pubkey_cert", bytes(&c.icc_pubkey_cert)),
-            ("icc_pubkey_exponent", field(c.icc_pubkey_exponent.into())),
-            ("static_data_to_authenticate", static_data(abi, &c.static_data_to_authenticate)?),
+            ("certificates", certificates(abi, scheme, &c.certificates)?),
             ("signed_dynamic_app_data", bytes(&c.signed_dynamic_app_data)),
             ("card_auth_related_data", bytes(&c.card_auth_related_data)),
         ]),
         Card::MastercardDda(c) => record([
-            ("issuer_pubkey_cert", bytes(&c.issuer_pubkey_cert)),
-            ("issuer_pubkey_remainder", bytes(&c.issuer_pubkey_remainder)),
-            ("issuer_pubkey_exponent", field(c.issuer_pubkey_exponent.into())),
-            ("icc_pubkey_cert", bytes(&c.icc_pubkey_cert)),
-            ("icc_pubkey_exponent", field(c.icc_pubkey_exponent.into())),
-            ("static_data_to_authenticate", static_data(abi, &c.static_data_to_authenticate)?),
+            ("certificates", certificates(abi, scheme, &c.certificates)?),
             ("signed_dynamic_app_data", bytes(&c.signed_dynamic_app_data)),
         ]),
     };
     map.insert("card".to_owned(), card);
     Ok(map)
+}
+
+fn certificates(abi: &Abi, scheme: Scheme, c: &Certificates) -> Result<InputValue> {
+    expect_len("issuer_pubkey_remainder", &c.issuer_pubkey_remainder, scheme.issuer_pubkey_remainder_byte_len())?;
+    expect_len("icc_pubkey_remainder", &c.icc_pubkey_remainder, scheme.icc_pubkey_remainder_byte_len())?;
+    Ok(record([
+        ("issuer_pubkey_cert", bytes(&c.issuer_pubkey_cert)),
+        (
+            "issuer_pubkey_remainder",
+            bytes(&zero_padded(&c.issuer_pubkey_remainder, ISSUER_PUBKEY_REMAINDER_MAX_BYTE_LEN)),
+        ),
+        ("issuer_pubkey_exponent", field(c.issuer_pubkey_exponent.into())),
+        ("icc_pubkey_cert", bytes(&c.icc_pubkey_cert)),
+        (
+            "icc_pubkey_remainder",
+            bytes(&zero_padded(&c.icc_pubkey_remainder, ICC_PUBKEY_REMAINDER_MAX_BYTE_LEN)),
+        ),
+        ("icc_pubkey_exponent", field(c.icc_pubkey_exponent.into())),
+        ("static_data_to_authenticate", static_data(abi, &c.static_data_to_authenticate)?),
+    ]))
 }
 
 /// In the order ProveKit binds them into a proof: `main`'s public parameters, flattened in the
@@ -89,7 +102,7 @@ pub(crate) fn public_inputs(abi: &Abi, map: &InputMap) -> Result<Vec<FieldElemen
     Ok(out)
 }
 
-/// The circuit's `card.static_data_to_authenticate` bounded vector: `data`, zero-padded, and its
+/// The circuit's `card.certificates.static_data_to_authenticate` bounded vector: `data`, zero-padded, and its
 /// length.
 fn static_data(abi: &Abi, data: &[u8]) -> Result<InputValue> {
     let capacity = static_data_capacity(abi)?;
@@ -97,15 +110,20 @@ fn static_data(abi: &Abi, data: &[u8]) -> Result<InputValue> {
         .ok()
         .filter(|_| data.len() <= capacity)
         .ok_or(Error::Card("static data exceeds the circuit's bound"))?;
-    let mut storage = data.to_vec();
-    storage.resize(capacity, 0);
-    Ok(record([("storage", bytes(&storage)), ("len", field(len))]))
+    Ok(record([("storage", bytes(&zero_padded(data, capacity))), ("len", field(len))]))
 }
 
-/// The storage length of the circuit's `card.static_data_to_authenticate` bounded vector.
+fn zero_padded(data: &[u8], len: usize) -> Vec<u8> {
+    let mut padded = data.to_vec();
+    padded.resize(len, 0);
+    padded
+}
+
+/// The storage length of the circuit's `card.certificates.static_data_to_authenticate` bounded vector.
 fn static_data_capacity(abi: &Abi) -> Result<usize> {
     let card = abi.parameters.iter().find(|p| p.name == "card").map(|p| &p.typ);
     match card
+        .and_then(|t| field_type(t, "certificates"))
         .and_then(|t| field_type(t, "static_data_to_authenticate"))
         .and_then(|t| field_type(t, "storage"))
     {

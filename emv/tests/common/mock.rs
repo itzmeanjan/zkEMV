@@ -3,7 +3,7 @@
 //! Its CA key's private key is public, so only a verifier that trusts the test CA table
 //! accepts it. Shared by the tests, the bench and the examples.
 
-use emv::{CaKey, CaTable, Card, Challenge, MastercardDda, Received, Scheme, VisaFdda};
+use emv::{CaKey, CaTable, Card, Certificates, Challenge, MastercardDda, Received, Scheme, VisaFdda};
 use num_bigint::BigUint;
 use serde_json::Value;
 use sha1::{Digest, Sha1};
@@ -65,24 +65,24 @@ pub(crate) fn tap_fixture(challenge: &Challenge<Received>, fixture: &str) -> (Ca
         Some(t) => [&challenge.nonce()[..], &t.amount_authorised, &t.currency_code, &tag("9F69")].concat(),
         None => challenge.nonce().to_vec(),
     };
+    let certificates = Certificates {
+        issuer_pubkey_cert: tag("90"),
+        issuer_pubkey_remainder: optional_tag("92").unwrap_or_default(),
+        issuer_pubkey_exponent: tag("9F32")[0],
+        icc_pubkey_cert: tag("9F46"),
+        icc_pubkey_remainder: optional_tag("9F48").unwrap_or_default(),
+        icc_pubkey_exponent: tag("9F47")[0],
+        static_data_to_authenticate: static_data,
+    };
     let sdad = resign(&doc["testIccKey"], &tag("9F4B"), &terminal_data);
     let card = match scheme {
         Scheme::VisaFdda => Card::VisaFdda(VisaFdda {
-            issuer_pubkey_cert: tag("90"),
-            issuer_pubkey_exponent: tag("9F32")[0],
-            icc_pubkey_cert: tag("9F46"),
-            icc_pubkey_exponent: tag("9F47")[0],
-            static_data_to_authenticate: static_data,
+            certificates,
             signed_dynamic_app_data: sdad,
             card_auth_related_data: tag("9F69"),
         }),
         Scheme::MastercardDda => Card::MastercardDda(MastercardDda {
-            issuer_pubkey_cert: tag("90"),
-            issuer_pubkey_remainder: tag("92"),
-            issuer_pubkey_exponent: tag("9F32")[0],
-            icc_pubkey_cert: tag("9F46"),
-            icc_pubkey_exponent: tag("9F47")[0],
-            static_data_to_authenticate: static_data,
+            certificates,
             signed_dynamic_app_data: sdad,
         }),
     };

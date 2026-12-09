@@ -75,15 +75,15 @@ fn wrong_nonce_fails() {
 #[test(should_fail_with = "recovered hash mismatch")]
 fn tampered_static_data_fails() {
     let mut card = CARD;
-    let b = card.static_data_to_authenticate.get(10);
-    card.static_data_to_authenticate.set(10, b ^ 1);
+    let b = card.certificates.static_data_to_authenticate.get(10);
+    card.certificates.static_data_to_authenticate.set(10, b ^ 1);
     let _ = main(TRUST_ANCHORS, CHALLENGE, card, BIN_MEMBERSHIP);
 }
 
 #[test(should_fail_with = "recovered hash mismatch")]
 fn truncated_static_data_fails() {
     let mut card = CARD;
-    let _ = card.static_data_to_authenticate.pop();
+    let _ = card.certificates.static_data_to_authenticate.pop();
     let _ = main(TRUST_ANCHORS, CHALLENGE, card, BIN_MEMBERSHIP);
 }
 
@@ -92,7 +92,7 @@ fn tampered_issuer_pubkey_remainder_fails() {
     // The remainder is covered by the issuer certificate hash, and it is also the tail
     // of the issuer key; either check catches it.
     let mut card = CARD;
-    card.issuer_pubkey_remainder[5] ^= 1;
+    card.certificates.issuer_pubkey_remainder[5] ^= 1;
     let _ = main(TRUST_ANCHORS, CHALLENGE, card, BIN_MEMBERSHIP);
 }
 
@@ -106,14 +106,14 @@ fn tampered_signed_dynamic_app_data_fails() {
 #[test(should_fail)]
 fn tampered_icc_pubkey_cert_fails() {
     let mut card = CARD;
-    card.icc_pubkey_cert[64] ^= 1;
+    card.certificates.icc_pubkey_cert[64] ^= 1;
     let _ = main(TRUST_ANCHORS, CHALLENGE, card, BIN_MEMBERSHIP);
 }
 
 #[test(should_fail)]
 fn tampered_issuer_pubkey_cert_fails() {
     let mut card = CARD;
-    card.issuer_pubkey_cert[64] ^= 1;
+    card.certificates.issuer_pubkey_cert[64] ^= 1;
     let _ = main(TRUST_ANCHORS, CHALLENGE, card, BIN_MEMBERSHIP);
 }
 
@@ -129,4 +129,18 @@ fn expired_fails() {
     let mut challenge = CHALLENGE;
     challenge.today_yymm = 5001;
     let _ = main(TRUST_ANCHORS, challenge, CARD, BIN_MEMBERSHIP);
+}
+
+#[test(should_fail_with = "key remainder padding is not zero")]
+fn nonzero_issuer_pubkey_remainder_padding_fails() {
+    let mut card = CARD;
+    card.certificates.issuer_pubkey_remainder[35] = 1;
+    let _ = main(TRUST_ANCHORS, CHALLENGE, card, BIN_MEMBERSHIP);
+}
+
+#[test(should_fail_with = "key remainder padding is not zero")]
+fn nonzero_icc_pubkey_remainder_padding_fails() {
+    let mut card = CARD;
+    card.certificates.icc_pubkey_remainder[0] = 1;
+    let _ = main(TRUST_ANCHORS, CHALLENGE, card, BIN_MEMBERSHIP);
 }

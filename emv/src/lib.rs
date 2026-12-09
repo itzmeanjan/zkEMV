@@ -103,7 +103,7 @@ mod witness;
 
 pub use bin_table::{Attributes, BinRoot, BinTable, CardType, Change, PAN_PREFIX_DIGIT_COUNT, Range};
 pub use ca::{CaKey, CaTable};
-pub use card::{Card, MastercardDda, VisaFdda};
+pub use card::{Card, Certificates, MastercardDda, VisaFdda};
 pub use challenge::{Challenge, Context, Issued, Received, Transaction, YearMonth};
 pub use disclosure::{Disclosed, Disclosure};
 pub use error::{Error, Result};

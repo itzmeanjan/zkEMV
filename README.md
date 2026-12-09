@@ -56,10 +56,22 @@ When none is asked for, the BIN table is not checked against.
 `resources/data/bin-table.json` is such a table, built from a community-maintained BIN list[^binlist-data]; not authoritative.
 The verifier picks the table it trusts with pinned root; the prover needs that exact table to get a Merkle path to its BIN range.
 
-| Circuit | Scheme | Key widths in bits (CA / issuer / ICC) | Dynamic signature covers |
-| --- | --- | --- | --- |
-| `visa_fdda` | Visa fDDA | 1984 / 1408 / 1024 | `9F37 ‖ 9F02 ‖ 5F2A ‖ 9F69`[^9f69] |
-| `mastercard_dda` | Mastercard DDA | 1984 / 1920 / 1152 | `9F37` |
+The circuits are built from two Noir libraries in `circuits/`:
+
+- `emv` recovers the ICC public key from the CA key, as EMV Book 2[^emv-book2] sections 6.2 to 6.4 specify.
+- `dda` verifies the dynamic signature, Book 2 section 6.5.2, over the nonce and the terminal data that follows it.
+
+`dda` is generic over the issuer and ICC key widths.
+Each circuit sets these widths and a bound on the static data, then calls `dda`.
+The widths also set the lengths of the key remainders `92` and `9F48`, which Book 2 limits to 36 and 42 bytes.
+
+Each circuit also gives the signed data formats and the terminal data after the nonce.
+Visa fDDA signs the terminal data of Book C-3 table C-1[^9f69] in place of a DDOL, so `visa_fdda` builds that data.
+
+| Circuit | Path | Library | Scheme | Key widths in bits (CA / issuer / ICC) | Dynamic signature covers |
+| --- | --- | --- | --- | --- | --- |
+| `visa_fdda` | `circuits/visa/fdda` | `dda` | Visa fDDA | 1984 / 1408 / 1024 | `9F37 ‖ 9F02 ‖ 5F2A ‖ 9F69`[^9f69] |
+| `mastercard_dda` | `circuits/mastercard/dda` | `dda` | Mastercard DDA | 1984 / 1920 / 1152 | `9F37` |
 
 ## Prerequisites
 
@@ -106,11 +118,11 @@ make bench-android
 
 ```bash
 visa_fdda
-  TOTAL CONSTRAINTS:      64,702  (2^15.98)
-  TOTAL WITNESSES:       112,016  (2^16.77)
+  TOTAL CONSTRAINTS:      83,566  (2^16.35)
+  TOTAL WITNESSES:       144,786  (2^17.14)
 mastercard_dda
-  TOTAL CONSTRAINTS:      93,054  (2^16.51)
-  TOTAL WITNESSES:       161,794  (2^17.30)
+  TOTAL CONSTRAINTS:      93,104  (2^16.51)
+  TOTAL WITNESSES:       161,844  (2^17.30)
 ```
 
 The benchmarks prove and verify each circuit's synthetic card tap data.
@@ -119,10 +131,10 @@ Keep the device's screen on for the whole run, with the screen off, Android thro
 
 | Environment | Circuit | Prove | Verify | Proof size |
 | --- | --- | --- | --- | --- |
-| Ubuntu 26.04 on Intel Core i7-1260P with 16 threads and 15GB RAM | `visa_fdda` | 621 ms | 81 ms | 613.6 KiB |
-| Ubuntu 26.04 on Intel Core i7-1260P with 16 threads and 15GB RAM | `mastercard_dda` | 782 ms | 83 ms | 636.4 KiB |
-| Android 16 on Samsung Galaxy S25 Ultra (Snapdragon 8 Elite) with 8 cores and 12GB RAM | `visa_fdda` | 660 ms | 85 ms | 616.6 KiB |
-| Android 16 on Samsung Galaxy S25 Ultra (Snapdragon 8 Elite) with 8 cores and 12GB RAM | `mastercard_dda` | 823 ms | 91 ms | 636.2 KiB |
+| Ubuntu 26.10 on Intel Core i7-1260P with 16 threads and 15GB RAM | `visa_fdda` | 817 ms | 84 ms | 635.7 KiB |
+| Ubuntu 26.10 on Intel Core i7-1260P with 16 threads and 15GB RAM | `mastercard_dda` | 816 ms | 86 ms | 635.3 KiB |
+| Android 17 on Samsung Galaxy S25 Ultra (Snapdragon 8 Elite) with 8 cores and 12GB RAM | `visa_fdda` | 590 ms | 90 ms | 633.2 KiB |
+| Android 17 on Samsung Galaxy S25 Ultra (Snapdragon 8 Elite) with 8 cores and 12GB RAM | `mastercard_dda` | 702 ms | 97 ms | 637.6 KiB |
 
 > [!IMPORTANT]
 > None of the devices were connected to direct power during the benchmark experiments.
