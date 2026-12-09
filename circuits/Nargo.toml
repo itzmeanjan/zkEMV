@@ -1,2 +1,2 @@
 [workspace]
-members = ["emv", "dda", "fdda", "visa/fdda", "mastercard/dda"]
+members = ["emv", "dda", "visa/fdda", "mastercard/dda"]

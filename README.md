@@ -56,19 +56,21 @@ When none is asked for, the BIN table is not checked against.
 `resources/data/bin-table.json` is such a table, built from a community-maintained BIN list[^binlist-data]; not authoritative.
 The verifier picks the table it trusts with pinned root; the prover needs that exact table to get a Merkle path to its BIN range.
 
-The circuits are built from three Noir libraries in `circuits/`:
+The circuits are built from two Noir libraries in `circuits/`:
 
 - `emv` recovers the ICC public key from the CA key, as EMV Book 2[^emv-book2] sections 6.2 to 6.4 specify.
-- `dda` verifies the dynamic signature of DDA, Book 2 section 6.5.
-- `fdda` verifies the dynamic signature of fDDA, which also covers transaction data.
+- `dda` verifies the dynamic signature, Book 2 section 6.5.2, over the nonce and the terminal data that follows it.
 
-`dda` and `fdda` are generic over the issuer and ICC key widths.
-Each circuit sets these widths and a bound on the static data, then calls one of the two libraries.
+`dda` is generic over the issuer and ICC key widths.
+Each circuit sets these widths and a bound on the static data, then calls `dda`.
 The widths also set the lengths of the key remainders `92` and `9F48`, which Book 2 limits to 36 and 42 bytes.
+
+Each circuit also gives the signed data formats and the terminal data after the nonce.
+Visa fDDA signs the terminal data of Book C-3 table C-1[^9f69] in place of a DDOL, so `visa_fdda` builds that data.
 
 | Circuit | Path | Library | Scheme | Key widths in bits (CA / issuer / ICC) | Dynamic signature covers |
 | --- | --- | --- | --- | --- | --- |
-| `visa_fdda` | `circuits/visa/fdda` | `fdda` | Visa fDDA | 1984 / 1408 / 1024 | `9F37 ‖ 9F02 ‖ 5F2A ‖ 9F69`[^9f69] |
+| `visa_fdda` | `circuits/visa/fdda` | `dda` | Visa fDDA | 1984 / 1408 / 1024 | `9F37 ‖ 9F02 ‖ 5F2A ‖ 9F69`[^9f69] |
 | `mastercard_dda` | `circuits/mastercard/dda` | `dda` | Mastercard DDA | 1984 / 1920 / 1152 | `9F37` |
 
 ## Prerequisites
