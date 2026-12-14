@@ -1,13 +1,14 @@
 //! SHA-1 (FIPS 180-4), laid out for ProveKit's R1CS.
 //!
 //! Boolean functions work on spread words, bit i moved to bit `SPREAD_STRIDE * i`. Adding two or
-//! three spreads and splitting the sum as `spread(x) + 2 spread(y)` gives x = XOR and y = AND or MAJ
-//! per bit; the sum stays below 4^32, so the split is unique. Each chunk is a read of a constant
-//! table, which bounds the chunk and returns its spread in one lookup. State words are cut where
-//! ROTL30 and ROTL5 wrap, and schedule words below their top bit, so every rotation is linear in the
-//! chunks. One Brillig call per block supplies every chunk.
+//! three spreads and splitting the sum as `spread(x) + 2 spread(y)` gives x = XOR and y = AND or
+//! MAJ per bit; the sum stays below 4^32, so the split is unique. Each chunk is a read of a
+//! constant table, which bounds the chunk and returns its spread in one lookup. State words are cut
+//! where ROTL30 and ROTL5 wrap, and schedule words below their top bit, so every rotation is linear
+//! in the chunks. One Brillig call per block supplies every chunk.
 //!
-//! An optimization over baseline Noir implementation of SHA1 https://github.com/zac-williamson/sha1.
+//! An optimization over baseline Noir implementation of SHA1
+//! https://github.com/zac-williamson/sha1.
 
 use crate::bytes::{bit_length, BITS_PER_BYTE, BYTE_BASE, BYTE_TOP_BIT_VALUE, pow2};
 
@@ -61,7 +62,8 @@ global UNCUT_FINAL_ROUND_COUNT: u32 = 2;
 global CUT_ROUND_COUNT: u32 = ROUND_COUNT - UNCUT_FINAL_ROUND_COUNT;
 global CARRIED_ROUND_COUNT: u32 = LAST_ROUND;
 global HISTORY_LEN: u32 = CUT_ROUND_COUNT + REGISTER_COUNT;
-/// a and b enter as words; c and d pre-rotated, since round 0 reads them rotated by 30; e is only added.
+/// a and b enter as words; c and d pre-rotated, since round 0 reads them rotated by 30; e is only
+/// added.
 global CHUNKED_STATE_WORD_COUNT: u32 = CHAIN_E;
 global FIRST_PRE_ROTATED_STATE_WORD: u32 = CHAIN_C;
 
@@ -84,11 +86,13 @@ global MID1_CHUNK_OFFSET: u32 = ROTL30_CUT;
 global MID2_CHUNK_OFFSET: u32 = MID1_CHUNK_OFFSET + CHUNK_BIT_LEN;
 global UPPER_CHUNK_OFFSET: u32 = MID2_CHUNK_OFFSET + CHUNK_BIT_LEN;
 global TOP_CHUNK_OFFSET: u32 = ROTL5_CUT;
-global STATE_CHUNK_OFFSETS: [u32; STATE_CHUNK_COUNT] = [LOW_CHUNK_OFFSET, MID1_CHUNK_OFFSET, MID2_CHUNK_OFFSET, UPPER_CHUNK_OFFSET, TOP_CHUNK_OFFSET];
+global STATE_CHUNK_OFFSETS: [u32; STATE_CHUNK_COUNT] =
+    [LOW_CHUNK_OFFSET, MID1_CHUNK_OFFSET, MID2_CHUNK_OFFSET, UPPER_CHUNK_OFFSET, TOP_CHUNK_OFFSET];
 global LOW_CHUNK_BIT_LEN: u32 = MID1_CHUNK_OFFSET - LOW_CHUNK_OFFSET;
 global UPPER_CHUNK_BIT_LEN: u32 = TOP_CHUNK_OFFSET - UPPER_CHUNK_OFFSET;
 global TOP_CHUNK_BIT_LEN: u32 = WORD_BIT_LEN - TOP_CHUNK_OFFSET;
-global STATE_CHUNK_BIT_LENS: [u32; STATE_CHUNK_COUNT] = [LOW_CHUNK_BIT_LEN, CHUNK_BIT_LEN, CHUNK_BIT_LEN, UPPER_CHUNK_BIT_LEN, TOP_CHUNK_BIT_LEN];
+global STATE_CHUNK_BIT_LENS: [u32; STATE_CHUNK_COUNT] =
+    [LOW_CHUNK_BIT_LEN, CHUNK_BIT_LEN, CHUNK_BIT_LEN, UPPER_CHUNK_BIT_LEN, TOP_CHUNK_BIT_LEN];
 global LOW_TABLE_LEN: u32 = 1 << LOW_CHUNK_BIT_LEN;
 global UPPER_TABLE_LEN: u32 = 1 << UPPER_CHUNK_BIT_LEN;
 global TOP_TABLE_LEN: u32 = 1 << TOP_CHUNK_BIT_LEN;
@@ -118,9 +122,12 @@ global SPREAD_ROTL30_WEIGHTS: [Field; STATE_CHUNK_COUNT] = state_weights(B_ROTAT
 global SCHEDULE_RAW_WEIGHTS: [Field; SCHEDULE_CHUNK_COUNT] = schedule_weights(1);
 global SCHEDULE_SPREAD_WEIGHTS: [Field; SCHEDULE_CHUNK_COUNT] = schedule_weights(SPREAD_STRIDE);
 
-global INITIAL_HASH: [u32; DIGEST_WORD_COUNT] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
-global ROUND_CONSTANTS: [Field; ROUND_COUNT / ROUNDS_PER_STAGE] = [0x5A827999, 0x6ED9EBA1, 0x8F1BBCDC, 0xCA62C1D6];
-global INITIAL_STATE_CHUNKS: [[u32; STATE_CHUNK_COUNT]; CHUNKED_STATE_WORD_COUNT] = initial_state_chunks();
+global INITIAL_HASH: [u32; DIGEST_WORD_COUNT] =
+    [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+global ROUND_CONSTANTS: [Field; ROUND_COUNT / ROUNDS_PER_STAGE] =
+    [0x5A827999, 0x6ED9EBA1, 0x8F1BBCDC, 0xCA62C1D6];
+global INITIAL_STATE_CHUNKS: [[u32; STATE_CHUNK_COUNT]; CHUNKED_STATE_WORD_COUNT] =
+    initial_state_chunks();
 
 fn spread_table<let L: u32>() -> [Field; L] {
     let mut table = [0; L];
@@ -187,7 +194,13 @@ impl Word {
     fn new(c: [u32; STATE_CHUNK_COUNT]) -> Self {
         Word {
             c: c.map(|x: u32| x as Field),
-            s: [SPREAD_LOW_TABLE[c[0]], SPREAD_CHUNK_TABLE[c[1]], SPREAD_CHUNK_TABLE[c[2]], SPREAD_UPPER_TABLE[c[3]], SPREAD_TOP_TABLE[c[4]]],
+            s: [
+                SPREAD_LOW_TABLE[c[0]],
+                SPREAD_CHUNK_TABLE[c[1]],
+                SPREAD_CHUNK_TABLE[c[2]],
+                SPREAD_UPPER_TABLE[c[3]],
+                SPREAD_TOP_TABLE[c[4]],
+            ],
         }
     }
 
@@ -247,7 +260,8 @@ fn schedule_spread(c: [u32; SCHEDULE_CHUNK_COUNT]) -> Field {
     )
 }
 
-/// Asserts `sum = spread(x) + 2 spread(y)` for a sum of at most three spreads, and returns spread(x).
+/// Asserts `sum = spread(x) + 2 spread(y)` for a sum of at most three spreads, and returns
+/// spread(x).
 fn split(sum: Field, x: [u32; SCHEDULE_CHUNK_COUNT], y: [u32; SCHEDULE_CHUNK_COUNT]) -> Field {
     let sx = schedule_spread(x);
     assert_eq(sum, sx + SPREAD_HIGH_BIT_WEIGHT * schedule_spread(y));
@@ -290,7 +304,8 @@ fn chaining(state: State) -> [Field; DIGEST_WORD_COUNT] {
 }
 
 fn initial_state() -> State {
-    let mut w = [Word { c: [0; STATE_CHUNK_COUNT], s: [0; STATE_CHUNK_COUNT] }; CHUNKED_STATE_WORD_COUNT];
+    let mut w =
+        [Word { c: [0; STATE_CHUNK_COUNT], s: [0; STATE_CHUNK_COUNT] }; CHUNKED_STATE_WORD_COUNT];
     for k in 0..CHUNKED_STATE_WORD_COUNT {
         w[k] = Word::new(INITIAL_STATE_CHUNKS[k]);
     }
@@ -325,7 +340,10 @@ struct Hints {
     out_carry: [Field; DIGEST_WORD_COUNT],
 }
 
-unconstrained fn block_hints(h: [Field; DIGEST_WORD_COUNT], block: [Field; BLOCK_WORD_COUNT]) -> Hints {
+unconstrained fn block_hints(
+    h: [Field; DIGEST_WORD_COUNT],
+    block: [Field; BLOCK_WORD_COUNT],
+) -> Hints {
     let mut hint = Hints {
         msg: [[0; SCHEDULE_CHUNK_COUNT]; BLOCK_WORD_COUNT],
         x1: [[0; SCHEDULE_CHUNK_COUNT]; SCHEDULE_ROUND_COUNT],
@@ -362,7 +380,8 @@ unconstrained fn block_hints(h: [Field; DIGEST_WORD_COUNT], block: [Field; BLOCK
         let x2 = x1 ^ last;
         let mut below_top = cut_schedule(x2);
 
-        below_top[SCHEDULE_TOP_CHUNK_INDEX] = bits(x2, SCHEDULE_TOP_CHUNK_OFFSET, X2_TOP_CHUNK_BIT_LEN);
+        below_top[SCHEDULE_TOP_CHUNK_INDEX] =
+            bits(x2, SCHEDULE_TOP_CHUNK_OFFSET, X2_TOP_CHUNK_BIT_LEN);
         hint.x2[s] = below_top;
         hint.x2_top[s] = (x2 >> X2_TOP_BIT_INDEX) as Field;
         hint.y2[s] = cut_schedule(x1 & last);
@@ -401,7 +420,10 @@ unconstrained fn block_hints(h: [Field; DIGEST_WORD_COUNT], block: [Field; BLOCK
         if t < CUT_ROUND_COUNT {
             hint.a[t] = cut(next);
         } else if t == CUT_ROUND_COUNT {
-            hint.a_first_uncut = Halves { low: bits(next, 0, ROTL5_CUT) as Field, high: (next >> ROTL5_CUT) as Field };
+            hint.a_first_uncut = Halves {
+                low: bits(next, 0, ROTL5_CUT) as Field,
+                high: (next >> ROTL5_CUT) as Field,
+            };
         } else {
             last_temp = temp;
         }
@@ -417,7 +439,13 @@ unconstrained fn block_hints(h: [Field; DIGEST_WORD_COUNT], block: [Field; BLOCK
         a = next;
     }
 
-    let sums = [h[0] as u64 + last_temp, h[1] as u64 + b as u64, h[2] as u64 + c as u64, h[3] as u64 + d as u64, h[4] as u64 + e as u64];
+    let sums = [
+        h[0] as u64 + last_temp,
+        h[1] as u64 + b as u64,
+        h[2] as u64 + c as u64,
+        h[3] as u64 + d as u64,
+        h[4] as u64 + e as u64,
+    ];
     for k in 0..DIGEST_WORD_COUNT {
         hint.out_carry[k] = (sums[k] >> WORD_BIT_LEN as u64) as Field;
     }
@@ -427,7 +455,9 @@ unconstrained fn block_hints(h: [Field; DIGEST_WORD_COUNT], block: [Field; BLOCK
 
 /// Chunks of the next block's State words. Separate from `block_hints`: a Brillig output that is
 /// never used as a table index is range-checked, and the last block has no next state.
-unconstrained fn next_hints(sums: [Field; DIGEST_WORD_COUNT]) -> [[u32; STATE_CHUNK_COUNT]; CHUNKED_STATE_WORD_COUNT] {
+unconstrained fn next_hints(
+    sums: [Field; DIGEST_WORD_COUNT],
+) -> [[u32; STATE_CHUNK_COUNT]; CHUNKED_STATE_WORD_COUNT] {
     let mut out = [[0; STATE_CHUNK_COUNT]; CHUNKED_STATE_WORD_COUNT];
     for k in 0..CHUNKED_STATE_WORD_COUNT {
         let v = sums[k] as u64 as u32;
@@ -461,7 +491,9 @@ impl Chained {
 
         // Safety: each word is tied to its sum below.
         let out = unsafe { next_hints(self.sums) };
-        let mut w = [Word { c: [0; STATE_CHUNK_COUNT], s: [0; STATE_CHUNK_COUNT] }; CHUNKED_STATE_WORD_COUNT];
+        let mut w = [
+            Word { c: [0; STATE_CHUNK_COUNT], s: [0; STATE_CHUNK_COUNT] }; CHUNKED_STATE_WORD_COUNT
+        ];
 
         for k in 0..CHUNKED_STATE_WORD_COUNT {
             let word = Word::new(out[k]);
@@ -529,7 +561,12 @@ fn compress(state: State, block: [Field; BLOCK_WORD_COUNT]) -> Chained {
         assert_eq(top * top, top);
 
         let below_top_spread = schedule_spread(below_top);
-        assert_eq(x1 + sw[t - SCHEDULE_LAST_LAG], below_top_spread + top * X2_TOP_BIT_SPREAD + SPREAD_HIGH_BIT_WEIGHT * schedule_spread(hint.y2[s]));
+        assert_eq(
+            x1 + sw[t - SCHEDULE_LAST_LAG],
+            below_top_spread
+                + top * X2_TOP_BIT_SPREAD
+                + SPREAD_HIGH_BIT_WEIGHT * schedule_spread(hint.y2[s]),
+        );
 
         w[t] = ROTL1_WEIGHT * schedule_raw(below_top) + top;
         sw[t] = SPREAD_ROTL1_WEIGHT * below_top_spread + top;
@@ -587,12 +624,19 @@ fn compress(state: State, block: [Field; BLOCK_WORD_COUNT]) -> Chained {
     hint.carry[first_uncut].assert_max_bit_size::<ROUND_CARRY_BIT_LEN>();
 
     let raw_first_uncut = low + high * TOP_CHUNK_WEIGHT;
-    let temp = a5 + parity_or_maj(history, first_uncut, hint) + history[first_uncut + HISTORY_E].rotl30() + ROUND_CONSTANTS[LAST_STAGE] + w[first_uncut];
+    let temp = a5
+        + parity_or_maj(history, first_uncut, hint)
+        + history[first_uncut + HISTORY_E].rotl30()
+        + ROUND_CONSTANTS[LAST_STAGE]
+        + w[first_uncut];
     assert_eq(raw_first_uncut + hint.carry[first_uncut] * WORD_BASE, temp);
 
     let rotl5_first_uncut = low * ROTL5_WEIGHT + high;
-    let last_temp =
-        rotl5_first_uncut + parity_or_maj(history, LAST_ROUND, hint) + history[LAST_ROUND + HISTORY_E].rotl30() + ROUND_CONSTANTS[LAST_STAGE] + w[LAST_ROUND];
+    let last_temp = rotl5_first_uncut
+        + parity_or_maj(history, LAST_ROUND, hint)
+        + history[LAST_ROUND + HISTORY_E].rotl30()
+        + ROUND_CONSTANTS[LAST_STAGE]
+        + w[LAST_ROUND];
 
     // After the last round, register k (from c on) holds A_{LAST_ROUND - k}, rotated.
     let mut sums = [0; DIGEST_WORD_COUNT];
@@ -607,7 +651,9 @@ fn compress(state: State, block: [Field; BLOCK_WORD_COUNT]) -> Chained {
 
 /// f for the rounds after Ch: MAJ in its stage, XOR otherwise.
 fn parity_or_maj(history: [Word; HISTORY_LEN], t: u32, hint: Hints) -> Field {
-    let sum = history[t + HISTORY_B].spread() + history[t + HISTORY_C].spread_rotl30() + history[t + HISTORY_D].spread_rotl30();
+    let sum = history[t + HISTORY_B].spread()
+        + history[t + HISTORY_C].spread_rotl30()
+        + history[t + HISTORY_D].spread_rotl30();
     let _ = split(sum, hint.fx[t], hint.fy[t]);
 
     if (t >= MAJ_ROUND_START) & (t < MAJ_ROUND_END) {
@@ -651,15 +697,19 @@ fn block_of<let W: u32>(words: [Field; W], k: u32) -> [Field; BLOCK_WORD_COUNT] 
 
 /// SHA-1 of `msg` as big-endian words, each below 2^32.
 pub fn digest_words<let N: u32>(msg: [u8; N]) -> [Field; DIGEST_WORD_COUNT] {
-    let mut bytes = [0; ((N + PADDING_MIN_BYTE_LEN + BLOCK_BYTE_LEN - 1) / BLOCK_BYTE_LEN) * BLOCK_BYTE_LEN];
+    let mut bytes =
+        [0; ((N + PADDING_MIN_BYTE_LEN + BLOCK_BYTE_LEN - 1) / BLOCK_BYTE_LEN) * BLOCK_BYTE_LEN];
     for i in 0..N {
         bytes[i] = msg[i] as Field;
     }
     bytes[N] = PAD_MARKER;
 
-    let mut words: [Field; ((N + PADDING_MIN_BYTE_LEN + BLOCK_BYTE_LEN - 1) / BLOCK_BYTE_LEN) * BLOCK_WORD_COUNT] = to_words(bytes);
+    let mut words
+        : [Field; ((N + PADDING_MIN_BYTE_LEN + BLOCK_BYTE_LEN - 1) / BLOCK_BYTE_LEN) * BLOCK_WORD_COUNT] =
+        to_words(bytes);
     let block_count = (N + PADDING_MIN_BYTE_LEN + BLOCK_BYTE_LEN - 1) / BLOCK_BYTE_LEN;
-    words[BLOCK_WORD_COUNT * (block_count - 1) + LAST_BLOCK_WORD_INDEX] = (BITS_PER_BYTE * N) as Field;
+    words[BLOCK_WORD_COUNT * (block_count - 1) + LAST_BLOCK_WORD_INDEX] =
+        (BITS_PER_BYTE * N) as Field;
 
     let mut state = initial_state();
     for k in 0..block_count - 1 {
@@ -692,7 +742,10 @@ fn ends_in<let P: u32, let S: u32>(end: [Field; S + 1], k: u32) -> Field {
 
 /// SHA-1 of `head || tail` as big-endian words. Every block the tail can reach is compressed; the
 /// output is selected from the blocks the message can end in.
-pub fn digest_words_var<let P: u32, let S: u32>(head: [u8; P], tail: BoundedVec<u8, S>) -> [Field; DIGEST_WORD_COUNT] {
+pub fn digest_words_var<let P: u32, let S: u32>(
+    head: [u8; P],
+    tail: BoundedVec<u8, S>,
+) -> [Field; DIGEST_WORD_COUNT] {
     let len = tail.len();
 
     // Safety: boolean, one flag set, at index `len`.
@@ -707,7 +760,9 @@ pub fn digest_words_var<let P: u32, let S: u32>(head: [u8; P], tail: BoundedVec<
     assert_eq(count, 1);
     assert_eq(at, len as Field);
 
-    let mut bytes = [0; ((P + S + PADDING_MIN_BYTE_LEN + BLOCK_BYTE_LEN - 1) / BLOCK_BYTE_LEN) * BLOCK_BYTE_LEN];
+    let mut bytes = [
+        0; ((P + S + PADDING_MIN_BYTE_LEN + BLOCK_BYTE_LEN - 1) / BLOCK_BYTE_LEN) * BLOCK_BYTE_LEN
+    ];
     for i in 0..P {
         bytes[i] = head[i] as Field;
     }
@@ -721,7 +776,9 @@ pub fn digest_words_var<let P: u32, let S: u32>(head: [u8; P], tail: BoundedVec<
     }
     bytes[P + S] = PAD_MARKER * end[S];
 
-    let mut words: [Field; ((P + S + PADDING_MIN_BYTE_LEN + BLOCK_BYTE_LEN - 1) / BLOCK_BYTE_LEN) * BLOCK_WORD_COUNT] = to_words(bytes);
+    let mut words
+        : [Field; ((P + S + PADDING_MIN_BYTE_LEN + BLOCK_BYTE_LEN - 1) / BLOCK_BYTE_LEN) * BLOCK_WORD_COUNT] =
+        to_words(bytes);
     let bit_len = BITS_PER_BYTE as Field * (P as Field + len as Field);
     let block_count = (P + S + PADDING_MIN_BYTE_LEN + BLOCK_BYTE_LEN - 1) / BLOCK_BYTE_LEN;
 

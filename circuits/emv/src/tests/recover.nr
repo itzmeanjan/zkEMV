@@ -1,4 +1,5 @@
-//! RSA recovery (`sig^3 mod n`) against Python's pow, on random odd moduli of the exact widths the circuits use.
+//! RSA recovery (`sig^3 mod n`) against Python's pow, on random odd moduli of the exact widths the
+//! circuits use.
 
 use crate::decode_hex;
 use crate::rsa::RsaKey;

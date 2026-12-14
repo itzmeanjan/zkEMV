@@ -25,7 +25,8 @@ pub struct RsaKey<let B: u32> {
 }
 
 impl<let B: u32> RsaKey<B> {
-    /// The public CA modulus. Its limbs aren't range-checked because the verifier compares them with its CA table.
+    /// The public CA modulus. Its limbs aren't range-checked because the verifier compares them
+    /// with its CA table.
     pub fn from_limbs(n: [Field; (B + LIMB_BYTE_LEN - 1) / LIMB_BYTE_LEN]) -> Self {
         RsaKey { n }
     }
@@ -51,7 +52,8 @@ impl<let B: u32> RsaKey<B> {
         range_check(t);
         assert_product(s, s, self.n, q1, t, h1);
 
-        // Safety: range-checked, and tied to `t`, `s` and `n` by `assert_product` and `assert_below`.
+        // Safety: range-checked, and tied to `t`, `s` and `n` by `assert_product` and
+        // `assert_below`.
         let hint = unsafe { cube_hints(self.n, s, t) };
         range_check(hint.q2);
         range_check(hint.d);
@@ -95,8 +97,16 @@ fn eval<let N: u32>(a: [Field; N], x: Field) -> Field {
     acc
 }
 
-/// Asserts `a b = q n + r` over the integers, with `h` the carries. The polynomial identity has degree 2N - 2, so 2N - 1 points pin it.
-fn assert_product<let N: u32>(a: [Field; N], b: [Field; N], n: [Field; N], q: [Field; N], r: [Field; N], h: [Field; 2 * N - 2]) {
+/// Asserts `a b = q n + r` over the integers, with `h` the carries. The polynomial identity has
+/// degree 2N - 2, so 2N - 1 points pin it.
+fn assert_product<let N: u32>(
+    a: [Field; N],
+    b: [Field; N],
+    n: [Field; N],
+    q: [Field; N],
+    r: [Field; N],
+    h: [Field; 2 * N - 2],
+) {
     for i in 0..2 * N - 2 {
         (h[i] + CARRY_OFFSET).assert_max_bit_size::<OFFSET_CARRY_BIT_LEN>();
     }
@@ -125,7 +135,10 @@ fn assert_below<let N: u32>(m: [Field; N], n: [Field; N], d: [Field; N], c: [Fie
 }
 
 /// `s^2 = q1 n + t`, with the carries.
-unconstrained fn square_hints<let N: u32>(n: [Field; N], s: [Field; N]) -> ([Field; N], [Field; N], [Field; 2 * N - 2]) {
+unconstrained fn square_hints<let N: u32>(
+    n: [Field; N],
+    s: [Field; N],
+) -> ([Field; N], [Field; N], [Field; 2 * N - 2]) {
     let sd = digits(s);
     let (q1, t) = divmod(mul(sd, sd), digits(n));
     let (q1, t) = (from_digits(q1), from_digits(t));
@@ -141,8 +154,13 @@ struct CubeHints<let N: u32, let B: u32> {
     c: [Field; N],
 }
 
-/// `t s = q2 n + m` with the carries, `m` as bytes, and `d = n - 1 - m` with the carries of `m + 1 + d`.
-unconstrained fn cube_hints<let N: u32, let B: u32>(n: [Field; N], s: [Field; N], t: [Field; N]) -> CubeHints<N, B> {
+/// `t s = q2 n + m` with the carries, `m` as bytes, and `d = n - 1 - m` with the carries of
+/// `m + 1 + d`.
+unconstrained fn cube_hints<let N: u32, let B: u32>(
+    n: [Field; N],
+    s: [Field; N],
+    t: [Field; N],
+) -> CubeHints<N, B> {
     let (q2, m) = divmod(mul(digits(t), digits(s)), digits(n));
     let (q2, m) = (from_digits(q2), from_digits(m));
     let h2 = carries(t, s, n, q2, m);
@@ -173,14 +191,22 @@ unconstrained fn cube_hints<let N: u32, let B: u32>(n: [Field; N], s: [Field; N]
     let mut bytes = [0; B];
     for i in 0..B {
         let limb = m[i / LIMB_BYTE_LEN] as u128;
-        bytes[B - 1 - i] = ((limb >> (BITS_PER_BYTE * (i % LIMB_BYTE_LEN)) as u128) & BYTE_MASK) as u8;
+        bytes[B - 1 - i] =
+            ((limb >> (BITS_PER_BYTE * (i % LIMB_BYTE_LEN)) as u128) & BYTE_MASK) as u8;
     }
 
     CubeHints { q2, h2, m: bytes, d, c }
 }
 
-/// The carries `h` of `a b - q n - r = (X - 2^120) h(X)`: `h_k = (h_{k-1} - c_k) / 2^120`, exact over the integers, so computed in the field.
-unconstrained fn carries<let N: u32>(a: [Field; N], b: [Field; N], n: [Field; N], q: [Field; N], r: [Field; N]) -> [Field; 2 * N - 2] {
+/// The carries `h` of `a b - q n - r = (X - 2^120) h(X)`: `h_k = (h_{k-1} - c_k) / 2^120`, exact
+/// over the integers, so computed in the field.
+unconstrained fn carries<let N: u32>(
+    a: [Field; N],
+    b: [Field; N],
+    n: [Field; N],
+    q: [Field; N],
+    r: [Field; N],
+) -> [Field; 2 * N - 2] {
     let inv = 1 / LIMB_BASE;
 
     let mut h = [0; 2 * N - 2];
@@ -260,7 +286,10 @@ unconstrained fn mul<let L: u32>(a: [u128; L], b: [u128; L]) -> [u128; 2 * L] {
 }
 
 /// Long division, Knuth's algorithm D (TAOCP 4.3.1) as in Hacker's Delight `divmnu`, base 2^60.
-unconstrained fn divmod<let U: u32, let V: u32>(u: [u128; U], v: [u128; V]) -> ([u128; U], [u128; V]) {
+unconstrained fn divmod<let U: u32, let V: u32>(
+    u: [u128; U],
+    v: [u128; V],
+) -> ([u128; U], [u128; V]) {
     let mut n = 0;
     for i in 0..V {
         if v[i] != 0 {
@@ -314,10 +343,11 @@ unconstrained fn divmod<let U: u32, let V: u32>(u: [u128; U], v: [u128; V]) -> (
             let mut rhat = num % vn[n - 1];
             for _ in 0..MAX_QHAT_CORRECTIONS {
                 if rhat < DIGIT_BASE {
-                    if (qhat >= DIGIT_BASE) | (qhat * vn[n - 2] > rhat * DIGIT_BASE + un[j + n - 2]) {
-                        qhat -= 1;
-                        rhat += vn[n - 1];
-                    }
+                    if (qhat >= DIGIT_BASE) | (qhat * vn[n - 2] > rhat * DIGIT_BASE + un[j + n - 2])
+                         {
+                            qhat -= 1;
+                            rhat += vn[n - 1];
+                        }
                 }
             }
 

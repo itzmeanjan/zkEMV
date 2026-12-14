@@ -28,7 +28,8 @@ pub global TRUST_ANCHORS: TrustAnchors = TrustAnchors {
     bin_root: 0x11c1477cc885ff6570fb6bcf2387db47fa5031a31dbd303496b664779d06b8f6,
 };
 
-pub global CHALLENGE: Challenge = Challenge { nonce: decode_hex("d20df9b7"), today_yymm: 0xa31, scope: 0x5c09e, disclosure: 0xf };
+pub global CHALLENGE: Challenge =
+    Challenge { nonce: decode_hex("d20df9b7"), today_yymm: 0xa31, scope: 0x5c09e, disclosure: 0xf };
 
 pub global CARD: Card = Card {
     certificates: Certificates {

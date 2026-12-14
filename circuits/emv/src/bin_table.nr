@@ -1,4 +1,10 @@
-use crate::{bytes::{bit_length, BITS_PER_BYTE, DECIMAL_BASE, MAX_DECIMAL_DIGIT, nibbles, NIBBLES_PER_BYTE, pow10, pow2}, card_chain::PAN_BYTE_LEN};
+use crate::{
+    bytes::{
+        bit_length, BITS_PER_BYTE, DECIMAL_BASE, MAX_DECIMAL_DIGIT, nibbles, NIBBLES_PER_BYTE,
+        pow10, pow2,
+    },
+    card_chain::PAN_BYTE_LEN,
+};
 use poseidon::poseidon2::Poseidon2;
 
 pub global TREE_DEPTH: u32 = 24;
@@ -43,7 +49,12 @@ pub struct BinAttributes {
     pub commercial: bool,
 }
 
-pub fn bin_attributes(pan: [u8; PAN_BYTE_LEN], root: Field, disclose: u8, m: BinMembership) -> BinAttributes {
+pub fn bin_attributes(
+    pan: [u8; PAN_BYTE_LEN],
+    root: Field,
+    disclose: u8,
+    m: BinMembership,
+) -> BinAttributes {
     let select: [bool; DISCLOSE_BIT_LEN] = (disclose as Field).to_le_bits();
 
     m.low.assert_max_bit_size::<PAN_PREFIX_BIT_LEN>();
@@ -117,7 +128,10 @@ fn pan_prefix(pan: [u8; PAN_BYTE_LEN], checked: bool) -> Field {
     for i in 0..PAN_PREFIX_BYTE_LEN {
         let (hi, lo) = nibbles(pan[i]);
         if checked {
-            assert((hi <= MAX_DECIMAL_DIGIT) & (lo <= MAX_DECIMAL_DIGIT), "PAN has fewer than 12 digits");
+            assert(
+                (hi <= MAX_DECIMAL_DIGIT) & (lo <= MAX_DECIMAL_DIGIT),
+                "PAN has fewer than 12 digits",
+            );
         }
 
         x = (x * base + hi as Field) * base + lo as Field;

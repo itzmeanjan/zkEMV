@@ -1,4 +1,5 @@
-//! End-to-end tests on a synthetic Mastercard data, generated following structure of taps from real cards.
+//! End-to-end tests on a synthetic Mastercard data, generated following structure of taps from real
+//! cards.
 
 mod vectors;
 
@@ -13,14 +14,20 @@ fn synthetic_tap_verifies() {
 
 #[test]
 fn nullifier_is_of_the_certified_icc_key() {
-    assert_eq(main(TRUST_ANCHORS, CHALLENGE, CARD, BIN_MEMBERSHIP).nullifier, nullifier(ICC_MODULUS, CHALLENGE.scope));
+    assert_eq(
+        main(TRUST_ANCHORS, CHALLENGE, CARD, BIN_MEMBERSHIP).nullifier,
+        nullifier(ICC_MODULUS, CHALLENGE.scope),
+    );
 }
 
 #[test]
 fn nullifier_changes_with_scope() {
     let mut challenge = CHALLENGE;
     challenge.scope += 1;
-    assert(main(TRUST_ANCHORS, challenge, CARD, BIN_MEMBERSHIP).nullifier != main(TRUST_ANCHORS, CHALLENGE, CARD, BIN_MEMBERSHIP).nullifier);
+    assert(
+        main(TRUST_ANCHORS, challenge, CARD, BIN_MEMBERSHIP).nullifier
+            != main(TRUST_ANCHORS, CHALLENGE, CARD, BIN_MEMBERSHIP).nullifier,
+    );
 }
 
 #[test]
@@ -35,7 +42,16 @@ fn nothing_disclosed_needs_no_bin_table() {
     challenge.disclosure = 0;
     trust_anchors.bin_root = 0;
 
-    let no_bin = BinMembership { low: 0, high: 0, country: 0, card_type: 0, brand: 0, commercial: false, slot: 0, siblings: [0; 24] };
+    let no_bin = BinMembership {
+        low: 0,
+        high: 0,
+        country: 0,
+        card_type: 0,
+        brand: 0,
+        commercial: false,
+        slot: 0,
+        siblings: [0; 24],
+    };
     let revealed = main(trust_anchors, challenge, CARD, no_bin);
     let a = revealed.bin_attributes;
 

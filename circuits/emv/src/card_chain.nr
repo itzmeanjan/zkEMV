@@ -117,7 +117,10 @@ fn hashed_body<let L: u32>(m: [u8; L]) -> [u8; L - HEADER_BYTE_LEN - HASH_AND_TR
 }
 
 /// Book 2, 5.1 and 6.1.
-fn assemble_modulus<let L: u32, let K: u32, let REM: u32, let OFFSET: u32>(m: [u8; L], remainder: [u8; REM]) -> [u8; K] {
+fn assemble_modulus<let L: u32, let K: u32, let REM: u32, let OFFSET: u32>(
+    m: [u8; L],
+    remainder: [u8; REM],
+) -> [u8; K] {
     let space = L - OFFSET - HASH_AND_TRAILER_BYTE_LEN;
     if K > space {
         std::static_assert(
@@ -183,20 +186,40 @@ impl CaKey {
         CaKey { key: RsaKey::<CA_PUBKEY_BYTE_LEN>::from_limbs(n) }
     }
 
-    pub fn recover_data_from_issuer_pubkey_cert(self, cert: [u8; CA_PUBKEY_BYTE_LEN]) -> IssuerPubkeyCertRecoveredData {
+    pub fn recover_data_from_issuer_pubkey_cert(
+        self,
+        cert: [u8; CA_PUBKEY_BYTE_LEN],
+    ) -> IssuerPubkeyCertRecoveredData {
         IssuerPubkeyCertRecoveredData { bytes: self.key.recover(cert) }
     }
 }
 
 impl IssuerPubkeyCertRecoveredData {
     /// Book 2 section 6.3, table 13.
-    pub fn retrieve_issuer_pubkey<let K: u32, let REM: u32>(self, remainder: [u8; REM], exponent: u8, today: u32) -> IssuerKey<K> {
+    pub fn retrieve_issuer_pubkey<let K: u32, let REM: u32>(
+        self,
+        remainder: [u8; REM],
+        exponent: u8,
+        today: u32,
+    ) -> IssuerKey<K> {
         let m = self.bytes;
         assert_envelope(m, [FMT_ISSUER_CERT]);
-        assert_eq(m[ISSUER_HASH_ALG_OFFSET], HASH_ALG_SHA1, "issuer certificate hash algorithm is not SHA-1");
+        assert_eq(
+            m[ISSUER_HASH_ALG_OFFSET],
+            HASH_ALG_SHA1,
+            "issuer certificate hash algorithm is not SHA-1",
+        );
         assert_eq(m[ISSUER_PK_ALG_OFFSET], PK_ALG_RSA, "issuer key algorithm is not RSA");
-        assert_eq(m[ISSUER_KEY_BYTE_LEN_OFFSET] as u32, K, "issuer key length does not match this circuit");
-        assert_eq(m[ISSUER_EXPONENT_BYTE_LEN_OFFSET], EXPONENT_BYTE_LEN as u8, "issuer exponent must be one byte");
+        assert_eq(
+            m[ISSUER_KEY_BYTE_LEN_OFFSET] as u32,
+            K,
+            "issuer key length does not match this circuit",
+        );
+        assert_eq(
+            m[ISSUER_EXPONENT_BYTE_LEN_OFFSET],
+            EXPONENT_BYTE_LEN as u8,
+            "issuer exponent must be one byte",
+        );
         assert_eq(exponent, RSA_EXPONENT, "issuer exponent must be 3");
 
         let input = bytes::concat(bytes::concat(hashed_body(m), remainder), [exponent]);
@@ -204,7 +227,10 @@ impl IssuerPubkeyCertRecoveredData {
         assert_not_expired(bytes::read(m, ISSUER_EXPIRY_OFFSET), today);
 
         let modulus = assemble_modulus::<_, K, REM, ISSUER_KEY_OFFSET>(m, remainder);
-        IssuerKey { key: RsaKey::from_be_bytes(modulus), issuer_id: bytes::read(m, ISSUER_ID_OFFSET) }
+        IssuerKey {
+            key: RsaKey::from_be_bytes(modulus),
+            issuer_id: bytes::read(m, ISSUER_ID_OFFSET),
+        }
     }
 }
 
@@ -225,10 +251,22 @@ impl<let L: u32> IccPubkeyCertRecoveredData<L> {
     ) -> IccKey<K> {
         let m = self.bytes;
         assert_envelope(m, [FMT_ICC_CERT]);
-        assert_eq(m[ICC_HASH_ALG_OFFSET], HASH_ALG_SHA1, "ICC certificate hash algorithm is not SHA-1");
+        assert_eq(
+            m[ICC_HASH_ALG_OFFSET],
+            HASH_ALG_SHA1,
+            "ICC certificate hash algorithm is not SHA-1",
+        );
         assert_eq(m[ICC_PK_ALG_OFFSET], PK_ALG_RSA, "ICC key algorithm is not RSA");
-        assert_eq(m[ICC_KEY_BYTE_LEN_OFFSET] as u32, K, "ICC key length does not match this circuit");
-        assert_eq(m[ICC_EXPONENT_BYTE_LEN_OFFSET], EXPONENT_BYTE_LEN as u8, "ICC exponent must be one byte");
+        assert_eq(
+            m[ICC_KEY_BYTE_LEN_OFFSET] as u32,
+            K,
+            "ICC key length does not match this circuit",
+        );
+        assert_eq(
+            m[ICC_EXPONENT_BYTE_LEN_OFFSET],
+            EXPONENT_BYTE_LEN as u8,
+            "ICC exponent must be one byte",
+        );
         assert_eq(exponent, RSA_EXPONENT, "ICC exponent must be 3");
 
         let input = bytes::concat(bytes::concat(hashed_body(m), remainder), [exponent]);
@@ -250,17 +288,33 @@ impl<let L: u32> IccPubkeyCertRecoveredData<L> {
 
 impl<let K: u32> IccKey<K> {
     pub fn recover_data_from_sdad(self, sdad: [u8; K]) -> SdadRecoveredData<K> {
-        SdadRecoveredData { bytes: self.key.recover(sdad), icc_modulus: self.modulus, pan: self.pan }
+        SdadRecoveredData {
+            bytes: self.key.recover(sdad),
+            icc_modulus: self.modulus,
+            pan: self.pan,
+        }
     }
 }
 
 impl<let K: u32> SdadRecoveredData<K> {
     /// Book 2 section 6.5.2, table 17.
-    pub fn verify_dynamic_signature<let F: u32, let T: u32>(self, formats: [u8; F], terminal_data: [u8; T]) -> AuthenticatedCard<K> {
+    pub fn verify_dynamic_signature<let F: u32, let T: u32>(
+        self,
+        formats: [u8; F],
+        terminal_data: [u8; T],
+    ) -> AuthenticatedCard<K> {
         let m = self.bytes;
         assert_envelope(m, formats);
-        assert_eq(m[SDAD_HASH_ALG_OFFSET], HASH_ALG_SHA1, "signed data hash algorithm is not SHA-1");
-        assert((m[DYNAMIC_DATA_BYTE_LEN_OFFSET] as u32) <= K - DYNAMIC_DATA_OFFSET - HASH_AND_TRAILER_BYTE_LEN, "ICC dynamic data overruns signed data");
+        assert_eq(
+            m[SDAD_HASH_ALG_OFFSET],
+            HASH_ALG_SHA1,
+            "signed data hash algorithm is not SHA-1",
+        );
+        assert(
+            (m[DYNAMIC_DATA_BYTE_LEN_OFFSET] as u32)
+                <= K - DYNAMIC_DATA_OFFSET - HASH_AND_TRAILER_BYTE_LEN,
+            "ICC dynamic data overruns signed data",
+        );
         assert_hash(
             m,
             sha1::digest_words(bytes::concat(hashed_body(m), terminal_data)),
@@ -271,9 +325,19 @@ impl<let K: u32> SdadRecoveredData<K> {
 }
 
 impl<let K: u32> AuthenticatedCard<K> {
-    pub fn reveal(self, bin_root: Field, challenge: Challenge, bin_membership: BinMembership) -> Revealed {
+    pub fn reveal(
+        self,
+        bin_root: Field,
+        challenge: Challenge,
+        bin_membership: BinMembership,
+    ) -> Revealed {
         Revealed {
-            bin_attributes: bin_attributes(self.pan, bin_root, challenge.disclosure, bin_membership),
+            bin_attributes: bin_attributes(
+                self.pan,
+                bin_root,
+                challenge.disclosure,
+                bin_membership,
+            ),
             nullifier: nullifier(self.icc_modulus, challenge.scope),
         }
     }

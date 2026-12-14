@@ -1,4 +1,7 @@
-use crate::{bytes::{DECIMAL_BASE, MAX_DECIMAL_DIGIT, NIBBLE_MASK, nibbles, NIBBLES_PER_BYTE}, card_chain::{EXPIRY_BYTE_LEN, ISSUER_ID_BYTE_LEN, PAN_BYTE_LEN}};
+use crate::{
+    bytes::{DECIMAL_BASE, MAX_DECIMAL_DIGIT, NIBBLE_MASK, nibbles, NIBBLES_PER_BYTE},
+    card_chain::{EXPIRY_BYTE_LEN, ISSUER_ID_BYTE_LEN, PAN_BYTE_LEN},
+};
 
 global NIBBLE_PAD: u8 = NIBBLE_MASK;
 global MIN_ISSUER_ID_DIGIT_COUNT: u32 = 3;
@@ -38,7 +41,10 @@ pub fn assert_issuer_id_matches_pan(issuer_id: [u8; ISSUER_ID_BYTE_LEN], pan: [u
         for j in 0..NIBBLES_PER_BYTE {
             let digit = NIBBLES_PER_BYTE * i + j;
             if id[j] == NIBBLE_PAD {
-                assert(digit >= MIN_ISSUER_ID_DIGIT_COUNT, "issuer identifier is shorter than 3 digits");
+                assert(
+                    digit >= MIN_ISSUER_ID_DIGIT_COUNT,
+                    "issuer identifier is shorter than 3 digits",
+                );
                 padding = true;
             } else {
                 assert(!padding, "issuer identifier has digits after its padding");

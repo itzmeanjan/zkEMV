@@ -86,7 +86,8 @@ pub fn decode_hex<let N: u32, let M: u32>(digits: str<N>) -> [u8; M] {
 
     let mut out = [0; M];
     for i in 0..M {
-        out[i] = (hex_digit_value(digits[NIBBLES_PER_BYTE * i]) << NIBBLE_BIT_LEN) | hex_digit_value(digits[NIBBLES_PER_BYTE * i + 1]);
+        out[i] = (hex_digit_value(digits[NIBBLES_PER_BYTE * i]) << NIBBLE_BIT_LEN)
+            | hex_digit_value(digits[NIBBLES_PER_BYTE * i + 1]);
     }
 
     out

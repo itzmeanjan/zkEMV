@@ -28,7 +28,8 @@ pub global TRUST_ANCHORS: TrustAnchors = TrustAnchors {
     bin_root: 0x11c1477cc885ff6570fb6bcf2387db47fa5031a31dbd303496b664779d06b8f6,
 };
 
-pub global CHALLENGE: Challenge = Challenge { nonce: decode_hex("3b1af372"), today_yymm: 0xa31, scope: 0x5c09e, disclosure: 0xf };
+pub global CHALLENGE: Challenge =
+    Challenge { nonce: decode_hex("3b1af372"), today_yymm: 0xa31, scope: 0x5c09e, disclosure: 0xf };
 
 pub global CARD: Card = Card {
     certificates: Certificates {
@@ -46,9 +47,9 @@ pub global CARD: Card = Card {
             "000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
         ),
         icc_pubkey_exponent: 0x3,
-        static_data_to_authenticate: BoundedVec::from_array(
-            decode_hex::<_, 22>("5f24034912315a0899999200000000039f4a01822000"),
-        ),
+        static_data_to_authenticate: BoundedVec::from_array(decode_hex::<_, 22>(
+            "5f24034912315a0899999200000000039f4a01822000",
+        )),
     },
     signed_dynamic_app_data: decode_hex(
         "33f991c7c6a3d05fc4f749cfcf60ecb7dac3b5a8ba25245d449fa5a3555b58826f5359cab89031846296ce3366cfa49ba252442937de17f7e79cf73e9e8014e5ed6eccfc611380f78821035d33cdfea5d86dd83c22456074440ae2d144af4a814c57f1f0c4ac283f718788033a690ae4cc7503f5b0f0b5a9df1c864ebc92dc6b",

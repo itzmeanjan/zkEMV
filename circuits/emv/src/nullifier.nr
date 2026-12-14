@@ -19,7 +19,10 @@ pub fn nullifier<let K: u32>(modulus: [u8; K], scope: Field) -> Field {
     input[SCOPE_INDEX] = scope;
 
     let lanes = &mut input;
-    modulus.for_eachi(|i, byte| { lanes[FIRST_LANE_INDEX + i / LANE_BYTE_LEN] = lanes[FIRST_LANE_INDEX + i / LANE_BYTE_LEN] * BYTE_BASE + byte as Field; });
+    modulus.for_eachi(|i, byte| {
+        lanes[FIRST_LANE_INDEX + i / LANE_BYTE_LEN] =
+            lanes[FIRST_LANE_INDEX + i / LANE_BYTE_LEN] * BYTE_BASE + byte as Field;
+    });
 
     Poseidon2::hash(input, HASH_INPUT_FIELD_COUNT)
 }

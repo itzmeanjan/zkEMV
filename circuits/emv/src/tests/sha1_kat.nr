@@ -29,7 +29,8 @@ fn sha1_nist448() {
 #[test]
 fn sha1_nist896() {
     check(
-        "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu".as_bytes(),
+        "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"
+            .as_bytes(),
         decode_hex("a49b2446a02c645bf419f995b67091253a04a259"),
     );
 }
