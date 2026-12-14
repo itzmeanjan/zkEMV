@@ -3,7 +3,7 @@
 //! Its CA key's private key is public, so only a verifier that trusts the test CA table
 //! accepts it. Shared by the tests, the bench and the examples.
 
-use emv::{CaKey, CaTable, Card, Certificates, Challenge, MastercardDda, Received, Scheme, VisaFdda};
+use emv::{CaKey, CaTable, Card, Certificates, Challenge, MastercardDda, Received, Scheme, VISA_AMOUNT_AUTHORISED, VISA_CURRENCY_CODE, VisaFdda};
 use num_bigint::BigUint;
 use serde_json::Value;
 use sha1::{Digest, Sha1};
@@ -42,13 +42,12 @@ pub(crate) fn test_ca_table() -> CaTable {
 
 /// The CA key the scheme's synthetic tap names, and its card data, as if tapped with
 /// `challenge`.
-pub(crate) fn tap(challenge: &Challenge<Received>) -> (CaKey, Card) {
-    tap_fixture(challenge, package(challenge.scheme()))
+pub(crate) fn tap(challenge: &Challenge<Received>, scheme: Scheme) -> (CaKey, Card) {
+    tap_fixture(challenge, package(scheme))
 }
 
 /// As [`tap`], for the synthetic tap `fixtures/<fixture>.json`.
 pub(crate) fn tap_fixture(challenge: &Challenge<Received>, fixture: &str) -> (CaKey, Card) {
-    let scheme = challenge.scheme();
     let circuits = circuits();
     let doc = read_json(&format!("{circuits}/fixtures/{fixture}.json"));
     let optional_tag = |t: &str| -> Option<Vec<u8>> {
@@ -60,10 +59,11 @@ pub(crate) fn tap_fixture(challenge: &Challenge<Received>, fixture: &str) -> (Ca
 
     let rid = unhex(&doc["selectedAid"])[..5].try_into().unwrap();
     let ca = test_ca_table().lookup(challenge, rid, tag("8F")[0]).unwrap();
+    let scheme = ca.scheme();
 
-    let terminal_data = match challenge.transaction() {
-        Some(t) => [&challenge.nonce()[..], &t.amount_authorised, &t.currency_code, &tag("9F69")].concat(),
-        None => challenge.nonce().to_vec(),
+    let terminal_data = match scheme {
+        Scheme::VisaFdda => [&challenge.nonce()[..], &VISA_AMOUNT_AUTHORISED, &VISA_CURRENCY_CODE, &tag("9F69")].concat(),
+        Scheme::MastercardDda => challenge.nonce().to_vec(),
     };
     let certificates = Certificates {
         issuer_pubkey_cert: tag("90"),

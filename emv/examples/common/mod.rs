@@ -4,17 +4,11 @@
 #[path = "../../tests/common/mock.rs"]
 mod mock;
 
-use emv::{BinTable, CaTable, Challenge, Issued, Proof, ProvingKey, Scheme, Transaction, Verified, VerifyingKey, YearMonth, prepare};
+use emv::{BinTable, CaTable, Challenge, Issued, Proof, ProvingKey, Scheme, Verified, VerifyingKey, YearMonth, prepare};
 use time::OffsetDateTime;
 
 /// The verifier's origin: it issues challenges under it, and the phone authenticates it.
 pub(crate) const ORIGIN: &str = "verifier.example";
-
-/// Zero USD: no money moves.
-pub(crate) const ZERO_USD: Transaction = Transaction {
-    amount_authorised: [0; 6],
-    currency_code: [0x08, 0x40],
-};
 
 /// The current month, UTC.
 pub(crate) fn today() -> emv::Result<YearMonth> {
@@ -44,13 +38,14 @@ pub(crate) struct Response {
 }
 
 /// The phone: reads the challenge from the verifier it authenticated as `origin`, taps the
-/// card with the challenge's nonce, and proves. The mock card stands in for the tap.
+/// card with the challenge's nonce, and proves. The mock card of `pk`'s scheme stands in for
+/// the tap.
 pub(crate) fn phone(pk: &ProvingKey, challenge: &[u8], origin: &str) -> emv::Result<Response> {
     let challenge = Challenge::from_bytes(challenge, origin)?;
-    let (ca, card) = mock::tap(&challenge);
+    let (ca, card) = mock::tap(&challenge, pk.scheme());
     Ok(Response {
         proof: pk.prove(&challenge, &ca, &card, Some(&bins()?))?.to_bytes()?,
-        rid: challenge.scheme().rid(),
+        rid: pk.scheme().rid(),
         // The mock card's `8F`: the test CA key's index.
         index: 0xEE,
     })

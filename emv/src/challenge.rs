@@ -3,7 +3,7 @@ use std::{marker::PhantomData, num::NonZeroU8};
 use ark_bn254::Fr;
 
 use crate::{
-    BinRoot, Disclosure, Error, Nullifier, Result, Scheme,
+    BinRoot, Disclosure, Error, Nullifier, Result,
     layout::{AMOUNT_AUTHORISED_BYTE_LEN, CURRENCY_CODE_BYTE_LEN, NONCE_BYTE_LEN},
     nullifier,
 };
@@ -15,8 +15,12 @@ const MONTHS: std::ops::RangeInclusive<u8> = 1..=12;
 /// YYMM: the year above two decimal digits.
 const YY_SCALE: u16 = 100;
 
-const VISA_FDDA: u8 = 0x01;
-const MASTERCARD_DDA: u8 = 0x02;
+/// Amount, Authorised `9F02` that a Visa fDDA tap sends in the PDOL and the card signs:
+/// zero, as no money moves. The `visa_fdda` circuit fixes it.
+pub const VISA_AMOUNT_AUTHORISED: [u8; AMOUNT_AUTHORISED_BYTE_LEN] = [0; AMOUNT_AUTHORISED_BYTE_LEN];
+/// Transaction Currency Code `5F2A` that a Visa fDDA tap sends in the PDOL and the card
+/// signs: zero, which is no ISO 4217 code. The `visa_fdda` circuit fixes it.
+pub const VISA_CURRENCY_CODE: [u8; CURRENCY_CODE_BYTE_LEN] = [0; CURRENCY_CODE_BYTE_LEN];
 
 const NO_CONTEXT: u8 = 0;
 
@@ -59,17 +63,6 @@ impl YearMonth {
     }
 }
 
-/// Transaction data that Visa fDDA signs. The prover's tap must send these values in the
-/// GPO PDOL.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Transaction {
-    /// Amount, Authorised `9F02`: BCD, minor units.
-    pub amount_authorised: [u8; AMOUNT_AUTHORISED_BYTE_LEN],
-    /// Transaction Currency Code `5F2A`: ISO 4217 numeric code in BCD, e.g. `[0x08, 0x40]`
-    /// for USD.
-    pub currency_code: [u8; CURRENCY_CODE_BYTE_LEN],
-}
-
 /// One nullifier per card per context of this verifier, e.g. a poll's name: 1 to 255 bytes.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Context {
@@ -106,9 +99,10 @@ pub enum Issued {}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Received {}
 
-/// What the verifier asks for: a card signature over a random nonce (for Visa, also the
-/// transaction), certificates valid in the current month, a nullifier for its origin and
-/// optional [`Context`], and optionally attributes of the card's range in a BIN table.
+/// What the verifier asks for: a card signature over a random nonce, certificates valid in
+/// the current month, a nullifier for its origin and optional [`Context`], and optionally
+/// attributes of the card's range in a BIN table. Any [`Scheme`](crate::Scheme) can answer
+/// it; the card's RID decides which.
 ///
 /// The verifier creates a [`Challenge<Issued>`], keeps it in memory, and sends
 /// [`Challenge::to_bytes`]. The prover reads that as a [`Challenge<Received>`], which can
@@ -148,11 +142,8 @@ pub struct Challenge<S> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Fields {
-    pub(crate) scheme: Scheme,
     pub(crate) nonce: [u8; NONCE_BYTE_LEN],
     pub(crate) today: YearMonth,
-    /// `Some` exactly for [`Scheme::VisaFdda`].
-    pub(crate) transaction: Option<Transaction>,
     pub(crate) origin: String,
     pub(crate) context: Option<Context>,
     /// `Some` exactly when an attribute is asked for.
@@ -166,7 +157,7 @@ impl Fields {
 }
 
 impl Challenge<Issued> {
-    /// Issues a challenge for [`Scheme::VisaFdda`]. The card signs `transaction`.
+    /// Issues a challenge, which a card of any [`Scheme`](crate::Scheme) can answer.
     ///
     /// `origin` names the verifier, e.g. `example.com`, the same name the prover
     /// authenticates it by.
@@ -174,26 +165,10 @@ impl Challenge<Issued> {
     /// # Errors
     ///
     /// [`Error::Rng`]: the OS random number generator failed.
-    pub fn visa_fdda(origin: &str, today: YearMonth, transaction: Transaction) -> Result<Self> {
-        Self::issue(origin, Scheme::VisaFdda, today, Some(transaction))
-    }
-
-    /// Issues a challenge for [`Scheme::MastercardDda`]. `origin` as for
-    /// [`Challenge::visa_fdda`].
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Rng`]: the OS random number generator failed.
-    pub fn mastercard_dda(origin: &str, today: YearMonth) -> Result<Self> {
-        Self::issue(origin, Scheme::MastercardDda, today, None)
-    }
-
-    fn issue(origin: &str, scheme: Scheme, today: YearMonth, transaction: Option<Transaction>) -> Result<Self> {
+    pub fn issue(origin: &str, today: YearMonth) -> Result<Self> {
         Ok(Self::new(Fields {
-            scheme,
             nonce: random()?,
             today,
-            transaction,
             origin: origin.to_owned(),
             context: None,
             bin: None,
@@ -219,25 +194,14 @@ impl Challenge<Issued> {
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
         let Fields {
-            scheme,
             nonce,
             today,
-            transaction,
             ref context,
             bin,
             ..
         } = self.fields;
-        let tag = match scheme {
-            Scheme::VisaFdda => VISA_FDDA,
-            Scheme::MastercardDda => MASTERCARD_DDA,
-        };
-        let mut out = vec![tag];
-        out.extend(nonce);
+        let mut out = nonce.to_vec();
         out.extend([today.yy, today.month]);
-        if let Some(t) = transaction {
-            out.extend(t.amount_authorised);
-            out.extend(t.currency_code);
-        }
         match context {
             Some(context) => {
                 out.push(context.byte_len.get());
@@ -268,28 +232,16 @@ impl Challenge<Received> {
     ///
     /// # Errors
     ///
-    /// - [`Error::Challenge`]: unknown scheme or disclosure, the wrong length for them, a
-    ///   context that is not UTF-8, or a BIN root that is not a field element.
+    /// - [`Error::Challenge`]: unknown disclosure, the wrong length for it, a context that is
+    ///   not UTF-8, or a BIN root that is not a field element.
     /// - [`Error::YearMonth`]: the month is invalid.
     pub fn from_bytes(bytes: &[u8], origin: &str) -> Result<Self> {
         let mut rest = bytes;
 
-        let [tag] = take(&mut rest)?;
         let nonce = take(&mut rest)?;
         let [yy, month] = take(&mut rest)?;
 
         let today = YearMonth::new(FIRST_YEAR.saturating_add(yy.into()), month)?;
-        let (scheme, transaction) = match tag {
-            VISA_FDDA => (
-                Scheme::VisaFdda,
-                Some(Transaction {
-                    amount_authorised: take(&mut rest)?,
-                    currency_code: take(&mut rest)?,
-                }),
-            ),
-            MASTERCARD_DDA => (Scheme::MastercardDda, None),
-            _ => return Err(Error::Challenge("unknown scheme")),
-        };
         let [context_byte_len] = take(&mut rest)?;
         let context = match context_byte_len {
             NO_CONTEXT => None,
@@ -313,10 +265,8 @@ impl Challenge<Received> {
         }
 
         Ok(Self::new(Fields {
-            scheme,
             nonce,
             today,
-            transaction,
             origin: origin.to_owned(),
             context,
             bin,
@@ -329,12 +279,6 @@ impl<S> Challenge<S> {
         Self { fields, state: PhantomData }
     }
 
-    /// The scheme whose card must answer.
-    #[must_use]
-    pub fn scheme(&self) -> Scheme {
-        self.fields.scheme
-    }
-
     /// Nonce `9F37` for the tap.
     #[must_use]
     pub fn nonce(&self) -> [u8; NONCE_BYTE_LEN] {
@@ -345,12 +289,6 @@ impl<S> Challenge<S> {
     #[must_use]
     pub fn today(&self) -> YearMonth {
         self.fields.today
-    }
-
-    /// `Some` for [`Scheme::VisaFdda`], `None` for [`Scheme::MastercardDda`].
-    #[must_use]
-    pub fn transaction(&self) -> Option<Transaction> {
-        self.fields.transaction
     }
 
     /// The context the verifier asks for the nullifier in; `None` for the whole origin.

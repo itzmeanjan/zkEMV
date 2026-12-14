@@ -7,7 +7,7 @@
 
 mod common;
 
-use common::{ORIGIN, ZERO_USD, bins, check, phone, setup, today};
+use common::{ORIGIN, bins, check, phone, setup, today};
 use emv::{CardType, Challenge, Disclosure, Scheme, Verified};
 
 fn main() -> emv::Result<()> {
@@ -17,11 +17,7 @@ fn main() -> emv::Result<()> {
 
     for scheme in [Scheme::VisaFdda, Scheme::MastercardDda] {
         let (pk, vk, table) = setup(scheme)?;
-        let challenge = match scheme {
-            Scheme::VisaFdda => Challenge::visa_fdda(ORIGIN, today()?, ZERO_USD)?,
-            Scheme::MastercardDda => Challenge::mastercard_dda(ORIGIN, today()?)?,
-        }
-        .disclose(root, Disclosure::CARD_TYPE | Disclosure::COMMERCIAL);
+        let challenge = Challenge::issue(ORIGIN, today()?)?.disclose(root, Disclosure::CARD_TYPE | Disclosure::COMMERCIAL);
 
         let response = phone(&pk, &challenge.to_bytes(), ORIGIN)?;
         let Verified { bin, .. } = check(&vk, &table, challenge, &response)?;

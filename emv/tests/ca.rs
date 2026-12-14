@@ -1,28 +1,16 @@
-use emv::{CaTable, Challenge, Error, Issued, Scheme, Transaction, YearMonth};
+use emv::{CaTable, Challenge, Error, Issued, Scheme, YearMonth};
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 
 const VISA: [u8; 5] = Scheme::VisaFdda.rid();
 const MASTERCARD: [u8; 5] = Scheme::MastercardDda.rid();
 
-fn challenge(scheme: Scheme, year: u16, month: u8) -> Challenge<Issued> {
-    let today = YearMonth::new(year, month).unwrap();
-    match scheme {
-        Scheme::VisaFdda => Challenge::visa_fdda(
-            "verifier.example",
-            today,
-            Transaction {
-                amount_authorised: [0; 6],
-                currency_code: [0x08, 0x40],
-            },
-        ),
-        Scheme::MastercardDda => Challenge::mastercard_dda("verifier.example", today),
-    }
-    .unwrap()
+fn challenge(year: u16, month: u8) -> Challenge<Issued> {
+    Challenge::issue("verifier.example", YearMonth::new(year, month).unwrap()).unwrap()
 }
 
-fn now(scheme: Scheme) -> Challenge<Issued> {
-    challenge(scheme, 2026, 9)
+fn now() -> Challenge<Issued> {
+    challenge(2026, 9)
 }
 
 /// The repository's table: 182 keys from third-party lists.
@@ -68,35 +56,36 @@ fn lookup_trusts_every_key_of_the_circuits_width() {
         (Scheme::MastercardDda, 0x06),
         (Scheme::MastercardDda, 0xEF),
     ] {
-        let ca = data.lookup(&now(scheme), scheme.rid(), index).unwrap();
+        let ca = data.lookup(&now(), scheme.rid(), index).unwrap();
         assert_eq!((ca.scheme(), ca.modulus().len()), (scheme, 248));
     }
-    let err = data.lookup(&now(Scheme::VisaFdda), VISA, 0x08).unwrap_err();
+    let err = data.lookup(&now(), VISA, 0x08).unwrap_err();
     assert!(matches!(err, Error::CaKey(_)), "{err}");
 }
 
+/// A trusted key of the circuits' width and exponent 3, under American Express's RID.
 #[test]
-fn rid_must_be_the_challenges_scheme() {
-    let data = data_table();
-    for (scheme, rid, index) in [(Scheme::MastercardDda, VISA, 0x09), (Scheme::VisaFdda, MASTERCARD, 0x06)] {
-        let err = data.lookup(&now(scheme), rid, index).unwrap_err();
-        assert!(matches!(err, Error::CaKey(_)), "{err}");
-    }
+fn rid_must_be_a_schemes() {
+    let amex = [0xA0, 0x00, 0x00, 0x00, 0x25];
+    assert_eq!(Scheme::from_rid(amex), None);
+    let table = table(&[key(amex, 0x01, &[3], &modulus(0x80), None)]).unwrap();
+    let err = table.lookup(&now(), amex, 0x01).unwrap_err();
+    assert!(matches!(err, Error::CaKey(_)), "{err}");
 }
 
 /// Mastercard `06` is listed at 1984 and 2048 bits; `F5` is 1984 bits with exponent 65537.
 #[test]
 fn lookup_takes_only_the_circuits_width_and_exponent_3() {
     let data = data_table();
-    let ca = data.lookup(&now(Scheme::MastercardDda), MASTERCARD, 0x06).unwrap();
+    let ca = data.lookup(&now(), MASTERCARD, 0x06).unwrap();
     assert_eq!(ca.modulus().len(), 248);
-    let err = data.lookup(&now(Scheme::MastercardDda), MASTERCARD, 0xF5).unwrap_err();
+    let err = data.lookup(&now(), MASTERCARD, 0xF5).unwrap_err();
     assert!(matches!(err, Error::CaKey(_)), "{err}");
 
     // 248 bytes, but fewer than 1984 bits.
     for short in [modulus(0x7F), vec![0; 248]] {
         let table = table(&[key(VISA, 0x01, &[3], &short, None)]).unwrap();
-        let err = table.lookup(&now(Scheme::VisaFdda), VISA, 0x01).unwrap_err();
+        let err = table.lookup(&now(), VISA, 0x01).unwrap_err();
         assert!(matches!(err, Error::CaKey(_)), "{err}");
     }
 }
@@ -106,8 +95,8 @@ fn keys_are_valid_through_their_expiry_month() {
     // Both expire 2028-12-31 in the repository's CA key table.
     let data = data_table();
     for (scheme, index) in [(Scheme::VisaFdda, 0x09), (Scheme::MastercardDda, 0x06)] {
-        data.lookup(&challenge(scheme, 2028, 12), scheme.rid(), index).unwrap();
-        let err = data.lookup(&challenge(scheme, 2029, 1), scheme.rid(), index).unwrap_err();
+        data.lookup(&challenge(2028, 12), scheme.rid(), index).unwrap();
+        let err = data.lookup(&challenge(2029, 1), scheme.rid(), index).unwrap_err();
         assert!(matches!(err, Error::CaKey(_)), "{err}");
     }
 
@@ -116,9 +105,9 @@ fn keys_are_valid_through_their_expiry_month() {
         key(VISA, 0x02, &[3], &modulus(0x80), None),
     ])
     .unwrap();
-    table.lookup(&challenge(Scheme::VisaFdda, 2026, 9), VISA, 0x01).unwrap();
-    assert!(table.lookup(&challenge(Scheme::VisaFdda, 2026, 10), VISA, 0x01).is_err());
-    table.lookup(&challenge(Scheme::VisaFdda, 2099, 12), VISA, 0x02).unwrap();
+    table.lookup(&challenge(2026, 9), VISA, 0x01).unwrap();
+    assert!(table.lookup(&challenge(2026, 10), VISA, 0x01).is_err());
+    table.lookup(&challenge(2099, 12), VISA, 0x02).unwrap();
 }
 
 #[test]

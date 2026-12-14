@@ -3,7 +3,7 @@
 
 use std::iter;
 
-use emv::{Attributes, BinTable, CardType, PAN_PREFIX_DIGIT_COUNT, Range, Scheme};
+use emv::{Attributes, BinTable, CardType, PAN_PREFIX_DIGIT_COUNT, Range, Scheme, VISA_AMOUNT_AUTHORISED, VISA_CURRENCY_CODE};
 use rand_chacha::rand_core::SeedableRng;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -345,8 +345,8 @@ fn tap(kind: &Kind, ca: &RsaKey, rng: &mut Rng) -> SyntheticTap {
     let terminal = Terminal {
         ttq: [0x36, 0x00, 0x40, 0x00],
         country_code: [0x08, 0x40],
-        currency_code: [0x08, 0x40],
-        amount_authorised: [0; AMOUNT_AUTHORISED_BYTE_LEN],
+        currency_code: VISA_CURRENCY_CODE,
+        amount_authorised: VISA_AMOUNT_AUTHORISED,
         nonce: random_bytes(rng, NONCE_BYTE_LEN),
     };
     let mut elements = vec![

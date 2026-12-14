@@ -20,7 +20,7 @@ const DISCLOSE_ALL: u32 = (1 << DISCLOSE_BIT_LEN) - 1;
 /// The circuits' `LIMB_BIT_LEN`.
 const LIMB_BIT_LEN: usize = 120;
 
-const CRATE_TYPES: [&str; 2] = ["Card", "Transaction"];
+const CRATE_TYPES: [&str; 1] = ["Card"];
 
 #[derive(Clone)]
 enum Value {
@@ -42,8 +42,7 @@ impl Inputs {
     pub(crate) fn new(kind: &Kind, synthetic: &SyntheticTap, ca_modulus: &[u8], bin_table: &str, static_data_capacity: usize) -> Self {
         let tap: Json = serde_json::from_str(&synthetic.json).unwrap();
         let bins: Json = serde_json::from_str(bin_table).unwrap();
-        let terminal = &tap["terminal"];
-        let [nonce, amount, currency] = ["nonce", "amountAuthorised", "currencyCode"].map(|k| bytes_of(&terminal[k]));
+        let nonce = bytes_of(&tap["terminal"]["nonce"]);
 
         let root = BinTable::from_json(bin_table.as_bytes()).unwrap().root();
         let prefix: u64 = synthetic.pan[..PAN_PREFIX_DIGIT_COUNT].parse().unwrap();
@@ -110,13 +109,7 @@ impl Inputs {
         );
         let sdad = ("signed_dynamic_app_data", bytes(&tag(&tap, "9F4B")));
         let card = match kind.scheme {
-            Scheme::VisaFdda => {
-                params.push((
-                    "transaction",
-                    Value::Struct("Transaction", vec![("amount_authorised", bytes(&amount)), ("currency_code", bytes(&currency))]),
-                ));
-                vec![certificates, sdad, ("card_auth_related_data", bytes(&tag(&tap, "9F69")))]
-            }
+            Scheme::VisaFdda => vec![certificates, sdad, ("card_auth_related_data", bytes(&tag(&tap, "9F69")))],
             Scheme::MastercardDda => vec![certificates, sdad],
         };
         params.push(("card", Value::Struct("Card", card)));

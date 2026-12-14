@@ -45,9 +45,9 @@ fn bins() -> &'static BinTable {
 }
 
 /// Proofs go through a bytes round trip, so every test also covers proof serialization.
-fn prove(challenge: &Challenge<Received>) -> emv::Result<Proof> {
-    let (ca, card) = tap(challenge);
-    let proof = keys(challenge.scheme()).0.prove(challenge, &ca, &card, Some(bins()))?;
+fn prove(challenge: &Challenge<Received>, scheme: Scheme) -> emv::Result<Proof> {
+    let (ca, card) = tap(challenge, scheme);
+    let proof = keys(scheme).0.prove(challenge, &ca, &card, Some(bins()))?;
     Proof::from_bytes(&proof.to_bytes()?)
 }
 
@@ -60,8 +60,8 @@ fn stale_proof(scheme: Scheme) -> &'static (Challenge<Received>, Proof) {
         Scheme::MastercardDda => &MASTERCARD,
     };
     cell.get_or_init(|| {
-        let challenge = receive(&issue(scheme, today()));
-        let proof = prove(&challenge).unwrap();
+        let challenge = receive(&issue(today()));
+        let proof = prove(&challenge, scheme).unwrap();
         (challenge, proof)
     })
 }
@@ -69,10 +69,10 @@ fn stale_proof(scheme: Scheme) -> &'static (Challenge<Received>, Proof) {
 #[test]
 fn fresh_challenge_proves_and_verifies() {
     for scheme in SCHEMES {
-        let issued = issue(scheme, today());
+        let issued = issue(today());
         let received = receive(&issued);
-        let proof = prove(&received).unwrap();
-        keys(scheme).1.verify(issued, &tap(&received).0, &proof).unwrap();
+        let proof = prove(&received, scheme).unwrap();
+        keys(scheme).1.verify(issued, &tap(&received, scheme).0, &proof).unwrap();
     }
 }
 
@@ -88,7 +88,7 @@ fn fixture_icc_modulus(fixture: &str) -> Vec<u8> {
 /// A Visa card whose ICC certificate also signs static data, and whose SDAD has format 05.
 #[test]
 fn visa_card_with_static_data_proves_and_verifies() {
-    let issued = disclosing(Scheme::VisaFdda, Disclosure::ALL);
+    let issued = disclosing(Disclosure::ALL);
     let expected = issued.nullifier_of(&fixture_icc_modulus("visa_fdda_oda")).unwrap();
     let received = receive(&issued);
     let (ca, card) = tap_fixture(&received, "visa_fdda_oda");
@@ -109,35 +109,34 @@ fn visa_card_with_static_data_proves_and_verifies() {
     );
 }
 
-fn session(issued: Challenge<Issued>) -> Nullifier {
-    let scheme = issued.scheme();
+fn session(scheme: Scheme, issued: Challenge<Issued>) -> Nullifier {
     let received = receive(&issued);
-    let proof = prove(&received).unwrap();
-    keys(scheme).1.verify(issued, &tap(&received).0, &proof).unwrap().nullifier
+    let proof = prove(&received, scheme).unwrap();
+    keys(scheme).1.verify(issued, &tap(&received, scheme).0, &proof).unwrap().nullifier
 }
 
-fn in_context(scheme: Scheme, name: &str) -> Challenge<Issued> {
-    issue(scheme, today()).with_context(Context::try_from(name).unwrap())
+fn in_context(name: &str) -> Challenge<Issued> {
+    issue(today()).with_context(Context::try_from(name).unwrap())
 }
 
 /// The circuit's nullifier equals the host's.
 #[test]
 fn nullifier_is_the_cards_at_the_origin_and_context() {
     for scheme in SCHEMES {
-        for issued in [issue(scheme, today()), in_context(scheme, "poll-a")] {
+        for issued in [issue(today()), in_context("poll-a")] {
             let expected = issued.nullifier_of(&icc_modulus(scheme)).unwrap();
-            assert_eq!(session(issued), expected);
+            assert_eq!(session(scheme, issued), expected);
         }
     }
 }
 
 #[test]
 fn nullifier_repeats_only_within_a_context() {
-    let origin = session(issue(Scheme::VisaFdda, today()));
-    assert_eq!(session(issue(Scheme::VisaFdda, today())), origin);
+    let origin = session(Scheme::VisaFdda, issue(today()));
+    assert_eq!(session(Scheme::VisaFdda, issue(today())), origin);
 
-    let (poll_a, poll_b) = (session(in_context(Scheme::VisaFdda, "poll-a")), session(in_context(Scheme::VisaFdda, "poll-b")));
-    assert_eq!(session(in_context(Scheme::VisaFdda, "poll-a")), poll_a);
+    let (poll_a, poll_b) = (session(Scheme::VisaFdda, in_context("poll-a")), session(Scheme::VisaFdda, in_context("poll-b")));
+    assert_eq!(session(Scheme::VisaFdda, in_context("poll-a")), poll_a);
     assert_ne!(poll_a, poll_b);
     assert_ne!(poll_a, origin);
 }
@@ -145,10 +144,13 @@ fn nullifier_repeats_only_within_a_context() {
 /// E.g. a prover relaying another verifier's challenge.
 #[test]
 fn proof_for_another_origin_is_rejected() {
-    for issued in [issue(Scheme::VisaFdda, today()), in_context(Scheme::VisaFdda, "poll-a")] {
+    for issued in [issue(today()), in_context("poll-a")] {
         let elsewhere = Challenge::from_bytes(&issued.to_bytes(), "other.example").unwrap();
-        let proof = prove(&elsewhere).unwrap();
-        let err = keys(Scheme::VisaFdda).1.verify(issued, &tap(&elsewhere).0, &proof).unwrap_err();
+        let proof = prove(&elsewhere, Scheme::VisaFdda).unwrap();
+        let err = keys(Scheme::VisaFdda)
+            .1
+            .verify(issued, &tap(&elsewhere, Scheme::VisaFdda).0, &proof)
+            .unwrap_err();
         assert!(matches!(err, Error::PublicInputsMismatch), "{err}");
     }
 }
@@ -156,14 +158,17 @@ fn proof_for_another_origin_is_rejected() {
 /// The nullifier is the proof's last public input; ProveKit binds it like the others.
 #[test]
 fn forged_nullifier_is_rejected() {
-    let issued = issue(Scheme::VisaFdda, today());
+    let issued = issue(today());
     let received = receive(&issued);
-    let mut forged: NoirProof = file::deserialize(&prove(&received).unwrap().to_bytes().unwrap()).unwrap();
+    let mut forged: NoirProof = file::deserialize(&prove(&received, Scheme::VisaFdda).unwrap().to_bytes().unwrap()).unwrap();
     if let Some(n) = forged.public_inputs.0.last_mut() {
         *n += FieldElement::from(1u8);
     }
     let forged = Proof::from_bytes(&file::serialize(&forged).unwrap()).unwrap();
-    let err = keys(Scheme::VisaFdda).1.verify(issued, &tap(&received).0, &forged).unwrap_err();
+    let err = keys(Scheme::VisaFdda)
+        .1
+        .verify(issued, &tap(&received, Scheme::VisaFdda).0, &forged)
+        .unwrap_err();
     assert!(matches!(err, Error::ProveKit(_)), "{err}");
 }
 
@@ -172,12 +177,12 @@ fn forged_nullifier_is_rejected() {
 #[test]
 fn certificates_are_valid_through_their_expiry_month() {
     for scheme in SCHEMES {
-        let issued = issue(scheme, YearMonth::new(2049, 12).unwrap());
+        let issued = issue(YearMonth::new(2049, 12).unwrap());
         let received = receive(&issued);
-        let proof = prove(&received).unwrap();
-        keys(scheme).1.verify(issued, &tap(&received).0, &proof).unwrap();
+        let proof = prove(&received, scheme).unwrap();
+        keys(scheme).1.verify(issued, &tap(&received, scheme).0, &proof).unwrap();
 
-        let err = prove(&receive(&issue(scheme, YearMonth::new(2050, 1).unwrap()))).unwrap_err();
+        let err = prove(&receive(&issue(YearMonth::new(2050, 1).unwrap())), scheme).unwrap_err();
         assert!(matches!(err, Error::ProveKit(_)), "{err}");
     }
 }
@@ -186,7 +191,7 @@ fn certificates_are_valid_through_their_expiry_month() {
 fn proof_for_another_challenge_is_rejected() {
     for scheme in SCHEMES {
         let (challenge, proof) = stale_proof(scheme);
-        let err = keys(scheme).1.verify(issue(scheme, today()), &tap(challenge).0, proof).unwrap_err();
+        let err = keys(scheme).1.verify(issue(today()), &tap(challenge, scheme).0, proof).unwrap_err();
         assert!(matches!(err, Error::PublicInputsMismatch), "{err}");
     }
 }
@@ -195,23 +200,21 @@ fn proof_for_another_challenge_is_rejected() {
 /// challenge; the verifier must reject that proof.
 #[test]
 fn altered_challenge_is_rejected() {
-    // Offsets in `Challenge::to_bytes`: nonce 1..5, year 5, month 6, and for Visa amount
-    // 7..13 and currency 13..15. Each alteration keeps the bytes a valid challenge.
+    // Offsets in `Challenge::to_bytes`: nonce 0..4, year 4, month 5. Each alteration keeps
+    // the bytes a valid challenge.
     let alterations = [
-        (Scheme::VisaFdda, 1),
-        (Scheme::VisaFdda, 6),
-        (Scheme::VisaFdda, 12),
-        (Scheme::VisaFdda, 14),
+        (Scheme::VisaFdda, 0),
+        (Scheme::VisaFdda, 5),
+        (Scheme::MastercardDda, 3),
         (Scheme::MastercardDda, 4),
-        (Scheme::MastercardDda, 5),
     ];
     for (scheme, at) in alterations {
-        let issued = issue(scheme, today());
+        let issued = issue(today());
         let mut bytes = issued.to_bytes();
         bytes[at] ^= 1;
         let altered = Challenge::from_bytes(&bytes, common::ORIGIN).unwrap();
-        let proof = prove(&altered).unwrap();
-        let err = keys(scheme).1.verify(issued, &tap(&altered).0, &proof).unwrap_err();
+        let proof = prove(&altered, scheme).unwrap();
+        let err = keys(scheme).1.verify(issued, &tap(&altered, scheme).0, &proof).unwrap_err();
         assert!(matches!(err, Error::PublicInputsMismatch), "{scheme:?} byte {at}: {err}");
     }
 }
@@ -226,9 +229,9 @@ fn data_table() -> CaTable {
 /// to Visa's real key `09` instead.
 #[test]
 fn other_ca_key_is_rejected() {
-    let issued = issue(Scheme::VisaFdda, today());
+    let issued = issue(today());
     let received = receive(&issued);
-    let proof = prove(&received).unwrap();
+    let proof = prove(&received, Scheme::VisaFdda).unwrap();
     let visa_09 = data_table().lookup(&issued, Scheme::VisaFdda.rid(), 0x09).unwrap();
     let err = keys(Scheme::VisaFdda).1.verify(issued, &visa_09, &proof).unwrap_err();
     assert!(matches!(err, Error::PublicInputsMismatch), "{err}");
@@ -239,36 +242,27 @@ fn other_ca_key_is_rejected() {
 #[test]
 fn ca_key_must_fit_the_verified_challenge() {
     let (_, proof) = stale_proof(Scheme::MastercardDda);
-    let data = data_table();
-    let mastercard_06 = |today| data.lookup(&issue(Scheme::MastercardDda, today), Scheme::MastercardDda.rid(), 0x06).unwrap();
-    let visa_09 = data.lookup(&issue(Scheme::VisaFdda, today()), Scheme::VisaFdda.rid(), 0x09).unwrap();
-    let cases = [
-        (visa_09, today()),
-        // Mastercard `06` expires 2028-12-31 in the repository's CA key table.
-        (mastercard_06(YearMonth::new(2028, 12).unwrap()), YearMonth::new(2029, 1).unwrap()),
-    ];
-    for (ca, month) in cases {
-        let err = keys(Scheme::MastercardDda)
-            .1
-            .verify(issue(Scheme::MastercardDda, month), &ca, proof)
-            .unwrap_err();
-        assert!(matches!(err, Error::CaKey(_)), "{err}");
+    // Mastercard `06` expires 2028-12-31 in the repository's CA key table.
+    let ca = data_table()
+        .lookup(&issue(YearMonth::new(2028, 12).unwrap()), Scheme::MastercardDda.rid(), 0x06)
+        .unwrap();
+    let month = YearMonth::new(2029, 1).unwrap();
+    let err = keys(Scheme::MastercardDda).1.verify(issue(month), &ca, proof).unwrap_err();
+    assert!(matches!(err, Error::CaKey(_)), "{err}");
 
-        let challenge = receive(&issue(Scheme::MastercardDda, month));
-        let card = tap(&challenge).1;
-        let err = keys(Scheme::MastercardDda).0.prove(&challenge, &ca, &card, None).unwrap_err();
-        assert!(matches!(err, Error::CaKey(_)), "{err}");
-    }
+    let challenge = receive(&issue(month));
+    let card = tap(&challenge, Scheme::MastercardDda).1;
+    let err = keys(Scheme::MastercardDda).0.prove(&challenge, &ca, &card, None).unwrap_err();
+    assert!(matches!(err, Error::CaKey(_)), "{err}");
 }
 
 #[test]
 fn proof_is_rejected_by_other_schemes_key() {
-    let issued = issue(Scheme::VisaFdda, today());
+    let issued = issue(today());
     let received = receive(&issued);
-    let proof = prove(&received).unwrap();
-    let ca = tap(&received).0;
-    let mastercard = issue(Scheme::MastercardDda, today());
-    assert!(keys(Scheme::MastercardDda).1.verify(mastercard, &ca, &proof).is_err());
+    let proof = prove(&received, Scheme::VisaFdda).unwrap();
+    let ca = tap(&received, Scheme::MastercardDda).0;
+    assert!(keys(Scheme::MastercardDda).1.verify(issued, &ca, &proof).is_err());
 }
 
 /// Rewriting the public inputs a proof carries, to match another challenge, must break
@@ -276,7 +270,7 @@ fn proof_is_rejected_by_other_schemes_key() {
 #[test]
 fn forged_public_inputs_are_rejected() {
     let (challenge, proof) = stale_proof(Scheme::MastercardDda);
-    let issued = issue(Scheme::MastercardDda, today());
+    let issued = issue(today());
     // After `trust_anchors`: the CA modulus's 17 limbs and the BIN root.
     let nonce_at = 18;
     let mut forged: NoirProof = file::deserialize(&proof.to_bytes().unwrap()).unwrap();
@@ -285,33 +279,42 @@ fn forged_public_inputs_are_rejected() {
     }
     let forged = Proof::from_bytes(&file::serialize(&forged).unwrap()).unwrap();
 
-    let err = keys(Scheme::MastercardDda).1.verify(issued, &tap(challenge).0, &forged).unwrap_err();
+    let err = keys(Scheme::MastercardDda)
+        .1
+        .verify(issued, &tap(challenge, Scheme::MastercardDda).0, &forged)
+        .unwrap_err();
     assert!(matches!(err, Error::ProveKit(_)), "{err}");
 }
 
+/// The CA key's RID decides the scheme; a key of another scheme is refused before ProveKit runs.
 #[test]
-fn challenge_of_other_scheme_is_refused() {
+fn ca_key_of_other_scheme_is_refused() {
     let (challenge, proof) = stale_proof(Scheme::MastercardDda);
-    let (ca, card) = tap(challenge);
+    let (ca, card) = tap(challenge, Scheme::MastercardDda);
     let err = keys(Scheme::VisaFdda).0.prove(challenge, &ca, &card, None).unwrap_err();
     assert!(matches!(err, Error::SchemeMismatch { .. }), "{err}");
 
-    let err = keys(Scheme::VisaFdda).1.verify(issue(Scheme::MastercardDda, today()), &ca, proof).unwrap_err();
+    let err = keys(Scheme::VisaFdda).1.verify(issue(today()), &ca, proof).unwrap_err();
+    assert!(matches!(err, Error::SchemeMismatch { .. }), "{err}");
+
+    let visa_09 = data_table().lookup(&issue(today()), Scheme::VisaFdda.rid(), 0x09).unwrap();
+    let err = keys(Scheme::MastercardDda).1.verify(issue(today()), &visa_09, proof).unwrap_err();
     assert!(matches!(err, Error::SchemeMismatch { .. }), "{err}");
 }
 
 #[test]
 fn card_of_other_scheme_is_refused() {
-    let visa = receive(&issue(Scheme::VisaFdda, today()));
-    let (ca, card) = tap(&receive(&issue(Scheme::MastercardDda, today())));
-    let err = keys(Scheme::VisaFdda).0.prove(&visa, &ca, &card, None).unwrap_err();
+    let challenge = receive(&issue(today()));
+    let ca = tap(&challenge, Scheme::VisaFdda).0;
+    let card = tap(&challenge, Scheme::MastercardDda).1;
+    let err = keys(Scheme::VisaFdda).0.prove(&challenge, &ca, &card, None).unwrap_err();
     assert!(matches!(err, Error::SchemeMismatch { .. }), "{err}");
 }
 
 #[test]
 fn tampered_card_cannot_be_proved() {
-    let challenge = receive(&issue(Scheme::VisaFdda, today()));
-    let (ca, mut card) = tap(&challenge);
+    let challenge = receive(&issue(today()));
+    let (ca, mut card) = tap(&challenge, Scheme::VisaFdda);
     let Card::VisaFdda(c) = &mut card else { unreachable!() };
     c.signed_dynamic_app_data[64] ^= 1;
     assert!(keys(Scheme::VisaFdda).0.prove(&challenge, &ca, &card, None).is_err());
@@ -328,8 +331,8 @@ fn malformed_bytes_are_errors() {
 
 #[test]
 fn visa_static_data_over_the_bound_is_an_error() {
-    let challenge = receive(&issue(Scheme::VisaFdda, today()));
-    let (ca, mut card) = tap(&challenge);
+    let challenge = receive(&issue(today()));
+    let (ca, mut card) = tap(&challenge, Scheme::VisaFdda);
     let Card::VisaFdda(c) = &mut card else { unreachable!() };
     c.certificates.static_data_to_authenticate = vec![0; 257];
     let err = keys(Scheme::VisaFdda).0.prove(&challenge, &ca, &card, None).unwrap_err();
@@ -338,8 +341,8 @@ fn visa_static_data_over_the_bound_is_an_error() {
 
 #[test]
 fn wrong_length_card_fields_are_errors() {
-    let challenge = receive(&issue(Scheme::MastercardDda, today()));
-    let (ca, card) = tap(&challenge);
+    let challenge = receive(&issue(today()));
+    let (ca, card) = tap(&challenge, Scheme::MastercardDda);
     let Card::MastercardDda(c) = card else { unreachable!() };
     let mutations: [fn(&mut MastercardDda); 5] = [
         |c| c.certificates.issuer_pubkey_cert.truncate(10),
@@ -355,8 +358,8 @@ fn wrong_length_card_fields_are_errors() {
     }
 }
 
-fn disclosing(scheme: Scheme, disclosure: Disclosure) -> Challenge<Issued> {
-    issue(scheme, today()).disclose(bins().root(), disclosure)
+fn disclosing(disclosure: Disclosure) -> Challenge<Issued> {
+    issue(today()).disclose(bins().root(), disclosure)
 }
 
 /// The fixture generator's `KINDS`; brand codes index the fixture's brand list.
@@ -386,11 +389,11 @@ fn synthetic_attributes(scheme: Scheme) -> (Disclosed, &'static str) {
 #[test]
 fn bin_attributes_are_disclosed() {
     for scheme in SCHEMES {
-        let issued = disclosing(scheme, Disclosure::ALL);
+        let issued = disclosing(Disclosure::ALL);
         let received = receive(&issued);
         assert_eq!((received.disclosure(), received.bin_root()), (Disclosure::ALL, Some(bins().root())));
-        let proof = prove(&received).unwrap();
-        let verified = keys(scheme).1.verify(issued, &tap(&received).0, &proof).unwrap();
+        let proof = prove(&received, scheme).unwrap();
+        let verified = keys(scheme).1.verify(issued, &tap(&received, scheme).0, &proof).unwrap();
         let (expected, brand) = synthetic_attributes(scheme);
         assert_eq!(verified.bin, expected);
         assert_eq!(bins().brand(verified.bin.brand.unwrap()), Some(brand));
@@ -411,18 +414,25 @@ fn only_asked_attributes_are_disclosed() {
         (Disclosure::NONE, Disclosed::default()),
     ];
     for (disclosure, expected) in cases {
-        let issued = disclosing(Scheme::VisaFdda, disclosure);
+        let issued = disclosing(disclosure);
         let received = receive(&issued);
-        let proof = prove(&received).unwrap();
-        assert_eq!(keys(Scheme::VisaFdda).1.verify(issued, &tap(&received).0, &proof).unwrap().bin, expected);
+        let proof = prove(&received, Scheme::VisaFdda).unwrap();
+        assert_eq!(
+            keys(Scheme::VisaFdda)
+                .1
+                .verify(issued, &tap(&received, Scheme::VisaFdda).0, &proof)
+                .unwrap()
+                .bin,
+            expected
+        );
     }
 }
 
 #[test]
 fn disclosure_needs_the_challenges_bin_table() {
     let pk = &keys(Scheme::VisaFdda).0;
-    let received = receive(&disclosing(Scheme::VisaFdda, Disclosure::ALL));
-    let (ca, card) = tap(&received);
+    let received = receive(&disclosing(Disclosure::ALL));
+    let (ca, card) = tap(&received, Scheme::VisaFdda);
     let err = pk.prove(&received, &ca, &card, None).unwrap_err();
     assert!(matches!(err, Error::BinTable(_)), "{err}");
 
@@ -432,8 +442,8 @@ fn disclosure_needs_the_challenges_bin_table() {
     let err = pk.prove(&received, &ca, &card, Some(&other)).unwrap_err();
     assert!(matches!(err, Error::BinTable(_)), "{err}");
 
-    let received = receive(&issue(Scheme::VisaFdda, today()).disclose(other.root(), Disclosure::COUNTRY));
-    let (ca, card) = tap(&received);
+    let received = receive(&issue(today()).disclose(other.root(), Disclosure::COUNTRY));
+    let (ca, card) = tap(&received, Scheme::VisaFdda);
     let err = pk.prove(&received, &ca, &card, Some(&other)).unwrap_err();
     assert!(matches!(err, Error::UnknownBin), "{err}");
 }
@@ -441,15 +451,15 @@ fn disclosure_needs_the_challenges_bin_table() {
 /// The prover answers a challenge that asks for less.
 #[test]
 fn altered_disclosure_is_rejected() {
-    let issued = disclosing(Scheme::VisaFdda, Disclosure::ALL);
+    let issued = disclosing(Disclosure::ALL);
     let mut bytes = issued.to_bytes();
     // The disclosure byte precedes the 32-byte root; bit 0 is the country.
     let at = bytes.len() - 33;
     bytes[at] = 1;
     let altered = Challenge::from_bytes(&bytes, common::ORIGIN).unwrap();
     assert_eq!(altered.disclosure(), Disclosure::COUNTRY);
-    let proof = prove(&altered).unwrap();
-    let err = keys(Scheme::VisaFdda).1.verify(issued, &tap(&altered).0, &proof).unwrap_err();
+    let proof = prove(&altered, Scheme::VisaFdda).unwrap();
+    let err = keys(Scheme::VisaFdda).1.verify(issued, &tap(&altered, Scheme::VisaFdda).0, &proof).unwrap_err();
     assert!(matches!(err, Error::PublicInputsMismatch), "{err}");
 }
 
@@ -458,14 +468,17 @@ fn altered_disclosure_is_rejected() {
 #[test]
 fn forged_bin_attributes_are_rejected() {
     let forge = |disclosure, add: u8| {
-        let issued = disclosing(Scheme::VisaFdda, disclosure);
+        let issued = disclosing(disclosure);
         let received = receive(&issued);
-        let mut forged: NoirProof = file::deserialize(&prove(&received).unwrap().to_bytes().unwrap()).unwrap();
+        let mut forged: NoirProof = file::deserialize(&prove(&received, Scheme::VisaFdda).unwrap().to_bytes().unwrap()).unwrap();
         let inputs = &mut forged.public_inputs.0;
         let country = inputs.len() - 5;
         inputs[country] += FieldElement::from(add);
         let forged = Proof::from_bytes(&file::serialize(&forged).unwrap()).unwrap();
-        keys(Scheme::VisaFdda).1.verify(issued, &tap(&received).0, &forged).unwrap_err()
+        keys(Scheme::VisaFdda)
+            .1
+            .verify(issued, &tap(&received, Scheme::VisaFdda).0, &forged)
+            .unwrap_err()
     };
     let err = forge(Disclosure::ALL, 1);
     assert!(matches!(err, Error::ProveKit(_)), "{err}");

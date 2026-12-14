@@ -17,12 +17,11 @@ use crate::{
 const LIMB_BIT_LEN: usize = 120;
 const LIMB_BASE: u128 = 1 << LIMB_BIT_LEN;
 
-pub(crate) fn public_input_map(challenge: &Fields, ca_modulus: &[u8], scope: Fr) -> Result<InputMap> {
-    let scheme = challenge.scheme;
+pub(crate) fn public_input_map(scheme: Scheme, challenge: &Fields, ca_modulus: &[u8], scope: Fr) -> Result<InputMap> {
     expect_len("ca_modulus", ca_modulus, scheme.ca_pubkey_byte_len())?;
     let ca = BigUint::from_bytes_be(ca_modulus);
 
-    let mut map = InputMap::from([
+    Ok(InputMap::from([
         (
             "trust_anchors".to_owned(),
             record([
@@ -39,19 +38,11 @@ pub(crate) fn public_input_map(challenge: &Fields, ca_modulus: &[u8], scope: Fr)
                 ("disclosure", field(challenge.bin.map_or(0, |(_, d)| d.bits()).into())),
             ]),
         ),
-    ]);
-    if let Some(t) = challenge.transaction {
-        map.insert(
-            "transaction".to_owned(),
-            record([("amount_authorised", bytes(&t.amount_authorised)), ("currency_code", bytes(&t.currency_code))]),
-        );
-    }
-    Ok(map)
+    ]))
 }
 
-pub(crate) fn input_map(abi: &Abi, challenge: &Fields, ca_modulus: &[u8], scope: Fr, card: &Card, bin: &Membership) -> Result<InputMap> {
-    let scheme = challenge.scheme;
-    let mut map = public_input_map(challenge, ca_modulus, scope)?;
+pub(crate) fn input_map(abi: &Abi, scheme: Scheme, challenge: &Fields, ca_modulus: &[u8], scope: Fr, card: &Card, bin: &Membership) -> Result<InputMap> {
+    let mut map = public_input_map(scheme, challenge, ca_modulus, scope)?;
     map.insert("bin_membership".to_owned(), membership(bin));
     let (issuer_cert, icc_cert) = (&card.certificates().issuer_pubkey_cert, &card.certificates().icc_pubkey_cert);
     expect_len("issuer_pubkey_cert", issuer_cert, scheme.ca_pubkey_byte_len())?;
