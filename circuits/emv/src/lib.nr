@@ -1,10 +1,7 @@
 //! EMV Book 2 offline data authentication:
-//! CA key -> issuer cert `90` -> ICC cert `9F46` -> SDAD `9F4B`
+//! CA key -> Issuer certificate -> ICC certificate -> SDAD
 //!
 //! Each RSA (e = 3) with ISO/IEC 9796-2 scheme 1 recovery and SHA-1.
-//!
-//! `CaKey` starts the chain of states in `card_chain`. Each key width is a type parameter, so a
-//! circuit is built per key-width profile.
 
 mod bin_table;
 mod bytes;

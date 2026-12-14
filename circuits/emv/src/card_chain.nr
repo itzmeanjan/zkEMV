@@ -49,7 +49,7 @@ global FORMAT_OFFSET: u32 = HEADER_OFFSET + HEADER_BYTE_LEN;
 global BODY_OFFSET: u32 = FORMAT_OFFSET;
 global FIELDS_OFFSET: u32 = FORMAT_OFFSET + FORMAT_BYTE_LEN;
 
-/// Book 2 table 6.
+/// EMV Book 2 table 6.
 global ISSUER_ID_OFFSET: u32 = FIELDS_OFFSET;
 global ISSUER_EXPIRY_OFFSET: u32 = ISSUER_ID_OFFSET + ISSUER_ID_BYTE_LEN;
 global ISSUER_SERIAL_OFFSET: u32 = ISSUER_EXPIRY_OFFSET + EXPIRY_BYTE_LEN;
@@ -62,7 +62,7 @@ global ISSUER_CERT_OVERHEAD_BYTE_LEN: u32 = ISSUER_KEY_OFFSET + HASH_AND_TRAILER
 pub global ISSUER_CERT_KEY_SPACE_BYTE_LEN: u32 = CA_PUBKEY_BYTE_LEN - ISSUER_CERT_OVERHEAD_BYTE_LEN;
 pub global ISSUER_PUBKEY_REMAINDER_MAX_BYTE_LEN: u32 = ISSUER_CERT_OVERHEAD_BYTE_LEN;
 
-/// Book 2 table 14.
+/// EMV Book 2 table 14.
 global ICC_PAN_OFFSET: u32 = FIELDS_OFFSET;
 global ICC_EXPIRY_OFFSET: u32 = ICC_PAN_OFFSET + PAN_BYTE_LEN;
 global ICC_SERIAL_OFFSET: u32 = ICC_EXPIRY_OFFSET + EXPIRY_BYTE_LEN;
@@ -74,7 +74,7 @@ global ICC_KEY_OFFSET: u32 = ICC_EXPONENT_BYTE_LEN_OFFSET + LENGTH_FIELD_BYTE_LE
 global ICC_CERT_OVERHEAD_BYTE_LEN: u32 = ICC_KEY_OFFSET + HASH_AND_TRAILER_BYTE_LEN;
 pub global ICC_PUBKEY_REMAINDER_MAX_BYTE_LEN: u32 = ICC_CERT_OVERHEAD_BYTE_LEN;
 
-/// Book 2 table 17.
+/// EMV Book 2 table 17.
 global SDAD_HASH_ALG_OFFSET: u32 = FIELDS_OFFSET;
 global DYNAMIC_DATA_BYTE_LEN_OFFSET: u32 = SDAD_HASH_ALG_OFFSET + ALGORITHM_ID_BYTE_LEN;
 global DYNAMIC_DATA_OFFSET: u32 = DYNAMIC_DATA_BYTE_LEN_OFFSET + LENGTH_FIELD_BYTE_LEN;
@@ -98,15 +98,12 @@ fn remainder_byte_len(key_byte_len: u32, key_space_byte_len: u32) -> u32 {
     }
 }
 
-/// The format byte is inside the signature, so accepting any of `formats` admits no other data.
 fn assert_envelope<let L: u32, let F: u32>(m: [u8; L], formats: [u8; F]) {
     assert_eq(m[HEADER_OFFSET], RECOVERED_DATA_HEADER, "recovered data header is not 6A");
     assert(formats.any(|format| format == m[FORMAT_OFFSET]), "unexpected recovered data format");
     assert_eq(m[L - TRAILER_BYTE_LEN], RECOVERED_DATA_TRAILER, "recovered data trailer is not BC");
 }
 
-/// Compares the embedded hash word by word: `m`'s bytes are range-checked, so each packed word is
-/// below 2^32, as are the digest's.
 fn assert_hash<let L: u32>(m: [u8; L], digest: [Field; HASH_WORD_COUNT]) {
     let embedded: [u8; HASH_BYTE_LEN] = bytes::read(m, L - HASH_AND_TRAILER_BYTE_LEN);
     for k in 0..HASH_WORD_COUNT {
@@ -115,7 +112,6 @@ fn assert_hash<let L: u32>(m: [u8; L], digest: [Field; HASH_WORD_COUNT]) {
     }
 }
 
-/// Everything between the header and the hash.
 fn hashed_body<let L: u32>(m: [u8; L]) -> [u8; L - HEADER_BYTE_LEN - HASH_AND_TRAILER_BYTE_LEN] {
     bytes::read(m, BODY_OFFSET)
 }
@@ -143,6 +139,7 @@ fn assemble_modulus<let L: u32, let K: u32, let REM: u32, let OFFSET: u32>(m: [u
             remainder[i - space]
         };
     }
+
     modulus
 }
 
@@ -182,7 +179,6 @@ pub struct AuthenticatedCard<let K: u32> {
 }
 
 impl CaKey {
-    /// The public CA modulus, which the verifier compares with its CA table.
     pub fn from_limbs(n: [Field; CA_PUBKEY_LIMB_COUNT]) -> Self {
         CaKey { key: RsaKey::<CA_PUBKEY_BYTE_LEN>::from_limbs(n) }
     }
@@ -205,8 +201,8 @@ impl IssuerPubkeyCertRecoveredData {
 
         let input = bytes::concat(bytes::concat(hashed_body(m), remainder), [exponent]);
         assert_hash(m, sha1::digest_words(input));
-
         assert_not_expired(bytes::read(m, ISSUER_EXPIRY_OFFSET), today);
+
         let modulus = assemble_modulus::<_, K, REM, ISSUER_KEY_OFFSET>(m, remainder);
         IssuerKey { key: RsaKey::from_be_bytes(modulus), issuer_id: bytes::read(m, ISSUER_ID_OFFSET) }
     }
@@ -219,7 +215,7 @@ impl<let K: u32> IssuerKey<K> {
 }
 
 impl<let L: u32> IccPubkeyCertRecoveredData<L> {
-    /// Book 2 section 6.4, table 14. With no static data (`S = 0`) the cheaper fixed-length hash is used.
+    /// Book 2 section 6.4, table 14.
     pub fn retrieve_icc_pubkey<let K: u32, let REM: u32, let S: u32>(
         self,
         remainder: [u8; REM],
@@ -246,6 +242,7 @@ impl<let L: u32> IccPubkeyCertRecoveredData<L> {
         let pan = bytes::read(m, ICC_PAN_OFFSET);
         assert_issuer_id_matches_pan(self.issuer_id, pan);
         assert_not_expired(bytes::read(m, ICC_EXPIRY_OFFSET), today);
+
         let modulus = assemble_modulus::<_, K, REM, ICC_KEY_OFFSET>(m, remainder);
         IccKey { key: RsaKey::from_be_bytes(modulus), modulus, pan }
     }
@@ -258,8 +255,7 @@ impl<let K: u32> IccKey<K> {
 }
 
 impl<let K: u32> SdadRecoveredData<K> {
-    /// Book 2 section 6.5.2, table 17, in any of `formats`. The hashed span is fixed, so the dynamic data length is
-    /// only bounds-checked.
+    /// Book 2 section 6.5.2, table 17.
     pub fn verify_dynamic_signature<let F: u32, let T: u32>(self, formats: [u8; F], terminal_data: [u8; T]) -> AuthenticatedCard<K> {
         let m = self.bytes;
         assert_envelope(m, formats);

@@ -6,10 +6,10 @@ fn empty_roots() -> [Field; TREE_DEPTH] {
     for i in 1..TREE_DEPTH {
         roots[i] = Poseidon2::hash([roots[i - 1], roots[i - 1]], 2);
     }
+
     roots
 }
 
-/// 457100 split around 45710040, as in the repository's BIN table.
 fn parent() -> BinMembership {
     BinMembership {
         low: 457100000000,
@@ -36,19 +36,18 @@ fn child() -> BinMembership {
     }
 }
 
-/// Both ranges in slots 0 and 1.
 fn with_paths() -> (BinMembership, BinMembership, Field) {
     let (mut p, mut c) = (parent(), child());
+
     p.siblings[0] = leaf(c);
     c.siblings[0] = leaf(p);
+
     (p, c, root_of(leaf(p), 0, p.siblings))
 }
 
-/// 4571004012345678
 global PAN_IN_CHILD: [u8; 10] = [0x45, 0x71, 0x00, 0x40, 0x12, 0x34, 0x56, 0x78, 0xFF, 0xFF];
 global ALL: u8 = 0xF;
 
-/// The `emv` crate's `leaf_layout` and `root_known_answer` give the same values.
 #[test]
 fn known_answer() {
     let m =
@@ -60,8 +59,10 @@ fn known_answer() {
 #[test]
 fn discloses_what_is_selected() {
     let (_, c, root) = with_paths();
+
     let all = bin_attributes(PAN_IN_CHILD, root, ALL, c);
     assert_eq((all.country, all.card_type, all.brand, all.commercial), (208, CARD_TYPE_PREPAID, 1, true));
+
     let some = bin_attributes(PAN_IN_CHILD, root, 2, c);
     assert_eq((some.country, some.card_type, some.brand, some.commercial), (0, CARD_TYPE_PREPAID, 0, false));
 }
@@ -93,6 +94,7 @@ fn range_bounds_are_inclusive() {
 fn nothing_disclosed_checks_nothing() {
     let zero = BinMembership { low: 0, high: 0, country: 0, card_type: CARD_TYPE_UNDISCLOSED, brand: 0, commercial: false, slot: 0, siblings: [0; TREE_DEPTH] };
     let a = bin_attributes([0xFF; 10], 12345, 0, zero);
+
     assert_eq((a.country, a.card_type, a.brand, a.commercial), (0, CARD_TYPE_UNDISCLOSED, 0, false));
 }
 

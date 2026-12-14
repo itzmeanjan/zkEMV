@@ -1,7 +1,6 @@
 use crate::{bytes::{bit_length, BITS_PER_BYTE, DECIMAL_BASE, MAX_DECIMAL_DIGIT, nibbles, NIBBLES_PER_BYTE, pow10, pow2}, card_chain::PAN_BYTE_LEN};
 use poseidon::poseidon2::Poseidon2;
 
-/// The emv crate's `BinTable`: 2^TREE_DEPTH leaves.
 pub global TREE_DEPTH: u32 = 24;
 global PAN_PREFIX_DIGIT_COUNT: u32 = 12;
 global PAN_PREFIX_BYTE_LEN: u32 = PAN_PREFIX_DIGIT_COUNT / NIBBLES_PER_BYTE;
@@ -28,10 +27,8 @@ global DISCLOSE_BIT_LEN: u32 = DISCLOSE_COMMERCIAL_BIT_INDEX + 1;
 pub struct BinMembership {
     pub low: Field,
     pub high: Field,
-    /// ISO 3166-1 numeric.
     pub country: Field,
     pub card_type: Field,
-    /// Index in the table's brand list, plus 1.
     pub brand: Field,
     pub commercial: bool,
     pub slot: Field,
@@ -46,11 +43,9 @@ pub struct BinAttributes {
     pub commercial: bool,
 }
 
-/// `disclose` has a bit per attribute, from `DISCLOSE_COUNTRY_BIT_INDEX`. With none set, the table is not checked.
 pub fn bin_attributes(pan: [u8; PAN_BYTE_LEN], root: Field, disclose: u8, m: BinMembership) -> BinAttributes {
     let select: [bool; DISCLOSE_BIT_LEN] = (disclose as Field).to_le_bits();
 
-    // Widths make the packing injective, so a leaf in the tree fixes every field.
     m.low.assert_max_bit_size::<PAN_PREFIX_BIT_LEN>();
     m.high.assert_max_bit_size::<PAN_PREFIX_BIT_LEN>();
     m.country.assert_max_bit_size::<COUNTRY_CODE_BIT_LEN>();
@@ -59,6 +54,7 @@ pub fn bin_attributes(pan: [u8; PAN_BYTE_LEN], root: Field, disclose: u8, m: Bin
 
     let computed = root_of(leaf(m), m.slot, m.siblings);
     let x = pan_prefix(pan, disclose != 0);
+
     if disclose != 0 {
         assert_eq(computed, root, "range is not in the BIN table");
         (x - m.low).assert_max_bit_size::<PAN_PREFIX_BIT_LEN>();
@@ -85,7 +81,6 @@ pub fn bin_attributes(pan: [u8; PAN_BYTE_LEN], root: Field, disclose: u8, m: Bin
     }
 }
 
-/// From bit 0: low, high, country, card type, brand, commercial, version.
 pub fn leaf(m: BinMembership) -> Field {
     let mut acc = LEAF_VERSION * pow2(COMMERCIAL_FLAG_BIT_LEN) + m.commercial as Field;
 
@@ -99,6 +94,7 @@ pub fn leaf(m: BinMembership) -> Field {
 
 pub fn root_of(leaf: Field, slot: Field, siblings: [Field; TREE_DEPTH]) -> Field {
     let bits: [bool; TREE_DEPTH] = slot.to_le_bits();
+
     let mut node = leaf;
     for i in 0..TREE_DEPTH {
         let (left, right) = if bits[i] {
@@ -106,22 +102,26 @@ pub fn root_of(leaf: Field, slot: Field, siblings: [Field; TREE_DEPTH]) -> Field
         } else {
             (node, siblings[i])
         };
+
         let pair = [left, right];
         node = Poseidon2::hash(pair, pair.len());
     }
+
     node
 }
 
-/// The PAN's first `PAN_PREFIX_DIGIT_COUNT` digits as an integer. `checked`: each nibble must be a digit.
 fn pan_prefix(pan: [u8; PAN_BYTE_LEN], checked: bool) -> Field {
     let base = DECIMAL_BASE as Field;
+
     let mut x = 0;
     for i in 0..PAN_PREFIX_BYTE_LEN {
         let (hi, lo) = nibbles(pan[i]);
         if checked {
             assert((hi <= MAX_DECIMAL_DIGIT) & (lo <= MAX_DECIMAL_DIGIT), "PAN has fewer than 12 digits");
         }
+
         x = (x * base + hi as Field) * base + lo as Field;
     }
+
     x
 }

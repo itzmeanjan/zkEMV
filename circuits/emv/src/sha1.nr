@@ -131,8 +131,10 @@ fn spread_table<let L: u32>() -> [Field; L] {
                 s += pow2(SPREAD_STRIDE * b);
             }
         }
+
         table[i] = s;
     }
+
     table
 }
 
@@ -141,6 +143,7 @@ fn spread_ones() -> Field {
     for b in 0..WORD_BIT_LEN {
         s += pow2(SPREAD_STRIDE * b);
     }
+
     s
 }
 
@@ -152,6 +155,7 @@ fn state_weights(rotation: u32, stride: u32) -> [Field; STATE_CHUNK_COUNT] {
             stride * ((STATE_CHUNK_OFFSETS[i] + rotation) % WORD_BIT_LEN),
         );
     }
+
     weights
 }
 
@@ -160,6 +164,7 @@ fn schedule_weights(stride: u32) -> [Field; SCHEDULE_CHUNK_COUNT] {
     for i in 0..SCHEDULE_CHUNK_COUNT {
         weights[i] = pow2(stride * i * CHUNK_BIT_LEN);
     }
+
     weights
 }
 
@@ -168,6 +173,7 @@ fn weighted<let N: u32>(values: [Field; N], weights: [Field; N]) -> Field {
     for i in 0..N {
         sum += values[i] * weights[i];
     }
+
     sum
 }
 
@@ -241,11 +247,11 @@ fn schedule_spread(c: [u32; SCHEDULE_CHUNK_COUNT]) -> Field {
     )
 }
 
-/// Asserts `sum = spread(x) + 2 spread(y)` for a sum of at most three spreads, and returns
-/// spread(x).
+/// Asserts `sum = spread(x) + 2 spread(y)` for a sum of at most three spreads, and returns spread(x).
 fn split(sum: Field, x: [u32; SCHEDULE_CHUNK_COUNT], y: [u32; SCHEDULE_CHUNK_COUNT]) -> Field {
     let sx = schedule_spread(x);
     assert_eq(sum, sx + SPREAD_HIGH_BIT_WEIGHT * schedule_spread(y));
+
     sx
 }
 
@@ -265,6 +271,7 @@ fn initial_state_chunks() -> [[u32; STATE_CHUNK_COUNT]; CHUNKED_STATE_WORD_COUNT
             cut(rotl(INITIAL_HASH[k], ROTL30_CUT))
         };
     }
+
     chunks
 }
 
@@ -277,6 +284,7 @@ fn chaining(state: State) -> [Field; DIGEST_WORD_COUNT] {
             state.w[k].rotl30()
         };
     }
+
     h[CHAIN_E] = state.e;
     h
 }
@@ -286,6 +294,7 @@ fn initial_state() -> State {
     for k in 0..CHUNKED_STATE_WORD_COUNT {
         w[k] = Word::new(INITIAL_STATE_CHUNKS[k]);
     }
+
     State { w, e: INITIAL_HASH[CHAIN_E] as Field }
 }
 
@@ -339,16 +348,20 @@ unconstrained fn block_hints(h: [Field; DIGEST_WORD_COUNT], block: [Field; BLOCK
         w[t] = block[t] as u32;
         hint.msg[t] = cut_schedule(w[t]);
     }
+
     for t in BLOCK_WORD_COUNT..ROUND_COUNT {
         let s = t - BLOCK_WORD_COUNT;
         let lagged = SCHEDULE_XOR_LAGS.map(|lag| w[t - lag]);
         let (p, q, r) = (lagged[0], lagged[1], lagged[2]);
         let last = w[t - SCHEDULE_LAST_LAG];
         let x1 = p ^ q ^ r;
+
         hint.x1[s] = cut_schedule(x1);
         hint.y1[s] = cut_schedule((p & q) | (p & r) | (q & r));
+
         let x2 = x1 ^ last;
         let mut below_top = cut_schedule(x2);
+
         below_top[SCHEDULE_TOP_CHUNK_INDEX] = bits(x2, SCHEDULE_TOP_CHUNK_OFFSET, X2_TOP_CHUNK_BIT_LEN);
         hint.x2[s] = below_top;
         hint.x2_top[s] = (x2 >> X2_TOP_BIT_INDEX) as Field;
@@ -365,21 +378,26 @@ unconstrained fn block_hints(h: [Field; DIGEST_WORD_COUNT], block: [Field; BLOCK
             hint.fy[t] = cut_schedule(b & c);
             hint.gx[t] = cut_schedule(!b ^ d);
             hint.gy[t] = cut_schedule(!b & d);
+
             (b & c) | (!b & d)
         } else {
             let parity = b ^ c ^ d;
             let maj = (b & c) | (b & d) | (c & d);
+
             hint.fx[t] = cut_schedule(parity);
             hint.fy[t] = cut_schedule(maj);
+
             if (t >= MAJ_ROUND_START) & (t < MAJ_ROUND_END) {
                 maj
             } else {
                 parity
             }
         };
+
         let k = ROUND_CONSTANTS[t / ROUNDS_PER_STAGE] as u32;
         let temp = rotl(a, A_ROTATION) as u64 + f as u64 + e as u64 + k as u64 + w[t] as u64;
         let next = temp as u32;
+
         if t < CUT_ROUND_COUNT {
             hint.a[t] = cut(next);
         } else if t == CUT_ROUND_COUNT {
@@ -387,9 +405,11 @@ unconstrained fn block_hints(h: [Field; DIGEST_WORD_COUNT], block: [Field; BLOCK
         } else {
             last_temp = temp;
         }
+
         if t < CARRIED_ROUND_COUNT {
             hint.carry[t] = (temp >> WORD_BIT_LEN as u64) as Field;
         }
+
         e = d;
         d = c;
         c = rotl(b, B_ROTATION);
@@ -401,6 +421,7 @@ unconstrained fn block_hints(h: [Field; DIGEST_WORD_COUNT], block: [Field; BLOCK
     for k in 0..DIGEST_WORD_COUNT {
         hint.out_carry[k] = (sums[k] >> WORD_BIT_LEN as u64) as Field;
     }
+
     hint
 }
 
@@ -416,6 +437,7 @@ unconstrained fn next_hints(sums: [Field; DIGEST_WORD_COUNT]) -> [[u32; STATE_CH
             cut(rotl(v, ROTL30_CUT))
         };
     }
+
     out
 }
 
@@ -427,7 +449,6 @@ struct Chained {
 
 impl Chained {
     fn assert_carries(self) {
-        // sums[0] adds H0 to an unreduced round sum.
         self.carry[CHAIN_A].assert_max_bit_size::<CHAINING_SUM_CARRY_BIT_LEN>();
         for k in CHAIN_B..DIGEST_WORD_COUNT {
             assert_eq(self.carry[k] * self.carry[k], self.carry[k]);
@@ -437,9 +458,11 @@ impl Chained {
     /// The state for another block.
     fn next(self) -> State {
         self.assert_carries();
+
         // Safety: each word is tied to its sum below.
         let out = unsafe { next_hints(self.sums) };
         let mut w = [Word { c: [0; STATE_CHUNK_COUNT], s: [0; STATE_CHUNK_COUNT] }; CHUNKED_STATE_WORD_COUNT];
+
         for k in 0..CHUNKED_STATE_WORD_COUNT {
             let word = Word::new(out[k]);
             let v = if k < FIRST_PRE_ROTATED_STATE_WORD {
@@ -447,22 +470,27 @@ impl Chained {
             } else {
                 word.rotl30()
             };
+
             assert_eq(v + self.carry[k] * WORD_BASE, self.sums[k]);
             w[k] = word;
         }
+
         let e = self.sums[CHAIN_E] - self.carry[CHAIN_E] * WORD_BASE;
         e.assert_max_bit_size::<WORD_BIT_LEN>();
+
         State { w, e }
     }
 
     /// The hash, when this was the last block.
     fn digest(self) -> [Field; DIGEST_WORD_COUNT] {
         self.assert_carries();
+
         let mut out = [0; DIGEST_WORD_COUNT];
         for k in 0..DIGEST_WORD_COUNT {
             out[k] = self.sums[k] - self.carry[k] * WORD_BASE;
             out[k].assert_max_bit_size::<WORD_BIT_LEN>();
         }
+
         out
     }
 }
@@ -471,6 +499,7 @@ impl Chained {
 /// A_{j - REGISTER_COUNT}, the output of round j - REGISTER_COUNT (e from H4 in round 0).
 fn compress(state: State, block: [Field; BLOCK_WORD_COUNT]) -> Chained {
     let h = chaining(state);
+
     // Safety: chunks are bounded by their table reads and tied to the words by the asserts below;
     // carries, A_78's halves and the top schedule bit are range-checked.
     let hint = unsafe { block_hints(h, block) };
@@ -482,20 +511,26 @@ fn compress(state: State, block: [Field; BLOCK_WORD_COUNT]) -> Chained {
         w[t] = block[t];
         sw[t] = schedule_spread(hint.msg[t]);
     }
+
     for t in BLOCK_WORD_COUNT..ROUND_COUNT {
         let s = t - BLOCK_WORD_COUNT;
         let mut lagged = 0;
+
         for lag in SCHEDULE_XOR_LAGS {
             lagged += sw[t - lag];
         }
+
         let x1 = split(lagged, hint.x1[s], hint.y1[s]);
         let below_top = hint.x2[s];
         let top = hint.x2_top[s];
+
         // The top chunk sits below the top bit, so it must be exact for ROTL1 to be sound.
         (below_top[SCHEDULE_TOP_CHUNK_INDEX] as Field).assert_max_bit_size::<X2_TOP_CHUNK_BIT_LEN>();
         assert_eq(top * top, top);
+
         let below_top_spread = schedule_spread(below_top);
         assert_eq(x1 + sw[t - SCHEDULE_LAST_LAG], below_top_spread + top * X2_TOP_BIT_SPREAD + SPREAD_HIGH_BIT_WEIGHT * schedule_spread(hint.y2[s]));
+
         w[t] = ROTL1_WEIGHT * schedule_raw(below_top) + top;
         sw[t] = SPREAD_ROTL1_WEIGHT * below_top_spread + top;
     }
@@ -504,6 +539,7 @@ fn compress(state: State, block: [Field; BLOCK_WORD_COUNT]) -> Chained {
     for k in 0..CHUNKED_STATE_WORD_COUNT {
         history[HISTORY_A - k] = state.w[k];
     }
+
     let mut a5 = state.w[CHAIN_A].rotl5();
     for t in 0..CH_ROUND_END {
         let b = history[t + HISTORY_B].spread();
@@ -528,8 +564,10 @@ fn compress(state: State, block: [Field; BLOCK_WORD_COUNT]) -> Chained {
             hint.a[t],
             hint.carry[t],
         );
+
         a5 = history[t + REGISTER_COUNT].rotl5();
     }
+
     for t in CH_ROUND_END..CUT_ROUND_COUNT {
         let f = parity_or_maj(history, t, hint);
         history[t + REGISTER_COUNT] = reduce(
@@ -537,17 +575,21 @@ fn compress(state: State, block: [Field; BLOCK_WORD_COUNT]) -> Chained {
             hint.a[t],
             hint.carry[t],
         );
+
         a5 = history[t + REGISTER_COUNT].rotl5();
     }
 
     let first_uncut = CUT_ROUND_COUNT;
     let Halves { low, high } = hint.a_first_uncut;
+
     low.assert_max_bit_size::<ROTL5_CUT>();
     high.assert_max_bit_size::<TOP_CHUNK_BIT_LEN>();
     hint.carry[first_uncut].assert_max_bit_size::<ROUND_CARRY_BIT_LEN>();
+
     let raw_first_uncut = low + high * TOP_CHUNK_WEIGHT;
     let temp = a5 + parity_or_maj(history, first_uncut, hint) + history[first_uncut + HISTORY_E].rotl30() + ROUND_CONSTANTS[LAST_STAGE] + w[first_uncut];
     assert_eq(raw_first_uncut + hint.carry[first_uncut] * WORD_BASE, temp);
+
     let rotl5_first_uncut = low * ROTL5_WEIGHT + high;
     let last_temp =
         rotl5_first_uncut + parity_or_maj(history, LAST_ROUND, hint) + history[LAST_ROUND + HISTORY_E].rotl30() + ROUND_CONSTANTS[LAST_STAGE] + w[LAST_ROUND];
@@ -556,6 +598,7 @@ fn compress(state: State, block: [Field; BLOCK_WORD_COUNT]) -> Chained {
     let mut sums = [0; DIGEST_WORD_COUNT];
     sums[CHAIN_A] = h[CHAIN_A] + last_temp;
     sums[CHAIN_B] = h[CHAIN_B] + raw_first_uncut;
+
     for k in CHAIN_C..DIGEST_WORD_COUNT {
         sums[k] = h[k] + history[LAST_ROUND - k + REGISTER_COUNT].rotl30();
     }
@@ -566,6 +609,7 @@ fn compress(state: State, block: [Field; BLOCK_WORD_COUNT]) -> Chained {
 fn parity_or_maj(history: [Word; HISTORY_LEN], t: u32, hint: Hints) -> Field {
     let sum = history[t + HISTORY_B].spread() + history[t + HISTORY_C].spread_rotl30() + history[t + HISTORY_D].spread_rotl30();
     let _ = split(sum, hint.fx[t], hint.fy[t]);
+
     if (t >= MAJ_ROUND_START) & (t < MAJ_ROUND_END) {
         schedule_raw(hint.fy[t])
     } else {
@@ -578,6 +622,7 @@ fn reduce(temp: Field, a: [u32; STATE_CHUNK_COUNT], carry: Field) -> Word {
     let word = Word::new(a);
     carry.assert_max_bit_size::<ROUND_CARRY_BIT_LEN>();
     assert_eq(word.raw() + carry * WORD_BASE, temp);
+
     word
 }
 
@@ -591,6 +636,7 @@ fn to_words<let W: u32>(bytes: [Field; WORD_BYTE_LEN * W]) -> [Field; W] {
         }
         words[q] = word;
     }
+
     words
 }
 
@@ -599,6 +645,7 @@ fn block_of<let W: u32>(words: [Field; W], k: u32) -> [Field; BLOCK_WORD_COUNT] 
     for i in 0..BLOCK_WORD_COUNT {
         block[i] = words[BLOCK_WORD_COUNT * k + i];
     }
+
     block
 }
 
@@ -609,6 +656,7 @@ pub fn digest_words<let N: u32>(msg: [u8; N]) -> [Field; DIGEST_WORD_COUNT] {
         bytes[i] = msg[i] as Field;
     }
     bytes[N] = PAD_MARKER;
+
     let mut words: [Field; ((N + PADDING_MIN_BYTE_LEN + BLOCK_BYTE_LEN - 1) / BLOCK_BYTE_LEN) * BLOCK_WORD_COUNT] = to_words(bytes);
     let block_count = (N + PADDING_MIN_BYTE_LEN + BLOCK_BYTE_LEN - 1) / BLOCK_BYTE_LEN;
     words[BLOCK_WORD_COUNT * (block_count - 1) + LAST_BLOCK_WORD_INDEX] = (BITS_PER_BYTE * N) as Field;
@@ -617,6 +665,7 @@ pub fn digest_words<let N: u32>(msg: [u8; N]) -> [Field; DIGEST_WORD_COUNT] {
     for k in 0..block_count - 1 {
         state = compress(state, block_of(words, k)).next();
     }
+
     compress(state, block_of(words, block_count - 1)).digest()
 }
 
@@ -636,6 +685,7 @@ fn ends_in<let P: u32, let S: u32>(end: [Field; S + 1], k: u32) -> Field {
             last += end[j];
         }
     }
+
     std::as_witness(last);
     last
 }
@@ -644,6 +694,7 @@ fn ends_in<let P: u32, let S: u32>(end: [Field; S + 1], k: u32) -> Field {
 /// output is selected from the blocks the message can end in.
 pub fn digest_words_var<let P: u32, let S: u32>(head: [u8; P], tail: BoundedVec<u8, S>) -> [Field; DIGEST_WORD_COUNT] {
     let len = tail.len();
+
     // Safety: boolean, one flag set, at index `len`.
     let end: [Field; S + 1] = unsafe { one_hot(len) };
     let mut count = 0;
@@ -669,6 +720,7 @@ pub fn digest_words_var<let P: u32, let S: u32>(head: [u8; P], tail: BoundedVec<
         bytes[P + j] = storage[j] as Field * (1 - ended) + PAD_MARKER * end[j];
     }
     bytes[P + S] = PAD_MARKER * end[S];
+
     let mut words: [Field; ((P + S + PADDING_MIN_BYTE_LEN + BLOCK_BYTE_LEN - 1) / BLOCK_BYTE_LEN) * BLOCK_WORD_COUNT] = to_words(bytes);
     let bit_len = BITS_PER_BYTE as Field * (P as Field + len as Field);
     let block_count = (P + S + PADDING_MIN_BYTE_LEN + BLOCK_BYTE_LEN - 1) / BLOCK_BYTE_LEN;
@@ -685,13 +737,16 @@ pub fn digest_words_var<let P: u32, let S: u32>(head: [u8; P], tail: BoundedVec<
             out[i] += last * h[i];
         }
     }
+
     let k = block_count - 1;
     let last = ends_in::<P, S>(end, k);
     words[BLOCK_WORD_COUNT * k + LAST_BLOCK_WORD_INDEX] += last * bit_len;
+
     let h = compress(state, block_of(words, k)).digest();
     for i in 0..DIGEST_WORD_COUNT {
         out[i] += last * h[i];
     }
+
     out
 }
 
@@ -703,6 +758,7 @@ fn to_bytes(words: [Field; DIGEST_WORD_COUNT]) -> [u8; DIGEST_BYTE_LEN] {
             out[WORD_BYTE_LEN * k + i] = b[i];
         }
     }
+
     out
 }
 

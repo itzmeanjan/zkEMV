@@ -10,16 +10,17 @@ global BCD_BYTE_BASE: u32 = DECIMAL_BASE * DECIMAL_BASE;
 
 fn bcd(b: u8) -> u32 {
     let (hi, lo) = nibbles(b);
+
     assert(hi <= MAX_DECIMAL_DIGIT, "invalid BCD digit");
     assert(lo <= MAX_DECIMAL_DIGIT, "invalid BCD digit");
+
     (hi as u32) * DECIMAL_BASE + (lo as u32)
 }
 
-/// `expiry` is MMYY BCD, `today` the integer YYMM. Valid through the expiry month
-/// (Book 2); two-digit years hold until 2100.
 pub fn assert_not_expired(expiry: [u8; EXPIRY_BYTE_LEN], today: u32) {
     let month = bcd(expiry[EXPIRY_MONTH_OFFSET]);
     let year = bcd(expiry[EXPIRY_YEAR_OFFSET]);
+
     assert((month >= FIRST_MONTH) & (month <= MONTHS_PER_YEAR), "invalid expiry month");
     assert(year * BCD_BYTE_BASE + month >= today, "certificate expired");
 }
