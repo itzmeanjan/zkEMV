@@ -11,6 +11,9 @@ use emv::{
 global VISA_FMT_SDAD_FDDA: u8 = 0x95;
 global CARD_AUTH_RELATED_DATA_BYTE_LEN: u32 = 7;
 
+global AMOUNT_AUTHORISED: [u8; AMOUNT_AUTHORISED_BYTE_LEN] = [0; AMOUNT_AUTHORISED_BYTE_LEN];
+global CURRENCY_CODE: [u8; CURRENCY_CODE_BYTE_LEN] = [0; CURRENCY_CODE_BYTE_LEN];
+
 global ISSUER_PUBKEY_BIT_LEN: u32 = 1408;
 global ISSUER_PUBKEY_BYTE_LEN: u32 = ISSUER_PUBKEY_BIT_LEN / BITS_PER_BYTE;
 global ISSUER_PUBKEY_REMAINDER_BYTE_LEN: u32 = issuer_pubkey_remainder_byte_len(ISSUER_PUBKEY_BYTE_LEN);
@@ -21,21 +24,16 @@ global ICC_PUBKEY_REMAINDER_BYTE_LEN: u32 = icc_pubkey_remainder_byte_len(ISSUER
 
 global STATIC_DATA_MAX_BYTE_LEN: u32 = 256;
 
-pub struct Transaction {
-    pub amount_authorised: [u8; AMOUNT_AUTHORISED_BYTE_LEN],
-    pub currency_code: [u8; CURRENCY_CODE_BYTE_LEN],
-}
-
 pub struct Card {
     pub certificates: Certificates<ISSUER_PUBKEY_BYTE_LEN, ISSUER_PUBKEY_REMAINDER_BYTE_LEN, ICC_PUBKEY_BYTE_LEN, ICC_PUBKEY_REMAINDER_BYTE_LEN, STATIC_DATA_MAX_BYTE_LEN>,
     pub signed_dynamic_app_data: [u8; ICC_PUBKEY_BYTE_LEN],
     pub card_auth_related_data: [u8; CARD_AUTH_RELATED_DATA_BYTE_LEN],
 }
 
-fn main(trust_anchors: pub TrustAnchors, challenge: pub Challenge, transaction: pub Transaction, card: Card, bin_membership: BinMembership) -> pub Revealed {
+fn main(trust_anchors: pub TrustAnchors, challenge: pub Challenge, card: Card, bin_membership: BinMembership) -> pub Revealed {
     // Book C-3 table C-1, in place of the DDOL.
     let terminal_data_after_nonce = concat(
-        concat(transaction.amount_authorised, transaction.currency_code),
+        concat(AMOUNT_AUTHORISED, CURRENCY_CODE),
         card.card_auth_related_data,
     );
     dda::verify(
