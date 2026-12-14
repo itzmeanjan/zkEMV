@@ -59,18 +59,14 @@ impl CaTable {
     }
 
     /// The key a card names by RID (the first 5 bytes of its AID) and CA Public Key Index
-    /// `8F`, checked against `challenge`: the RID must be the challenge's scheme's, the key
-    /// must be exactly the scheme's CA width with exponent 3, and it must not expire before
-    /// the challenge's month.
+    /// `8F`. The RID decides the [`Scheme`]; the key must be exactly the scheme's CA width
+    /// with exponent 3, and it must not expire before `challenge`'s month.
     ///
     /// # Errors
     ///
-    /// [`Error::CaKey`]: no such trusted key, or it fails a check.
+    /// [`Error::CaKey`]: the RID is no scheme's, no such trusted key, or it fails a check.
     pub fn lookup<S>(&self, challenge: &Challenge<S>, rid: [u8; RID_BYTE_LEN], index: u8) -> Result<CaKey> {
-        let scheme = challenge.scheme();
-        if rid != scheme.rid() {
-            return Err(Error::CaKey("the RID is not the challenge's scheme's"));
-        }
+        let scheme = Scheme::from_rid(rid).ok_or(Error::CaKey("the RID is no scheme's"))?;
         let entry = self
             .keys
             .iter()
@@ -95,7 +91,7 @@ pub struct CaKey {
 }
 
 impl CaKey {
-    /// The scheme whose challenge it was looked up for.
+    /// The scheme of the key's RID.
     #[must_use]
     pub fn scheme(&self) -> Scheme {
         self.scheme
@@ -109,9 +105,6 @@ impl CaKey {
 
     /// Repeated by `prove` and `verify`, which may get a key looked up for another challenge.
     pub(crate) fn check(&self, challenge: &Fields) -> Result<()> {
-        if self.scheme != challenge.scheme {
-            return Err(Error::CaKey("the key is for another scheme"));
-        }
         if self.expires.is_some_and(|expires| expires < (challenge.today.year(), challenge.today.month())) {
             return Err(Error::CaKey("the key expired before the challenge's month"));
         }

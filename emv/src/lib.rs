@@ -4,7 +4,7 @@
 //! ```text
 //! verifier (origin)                            prover (holds the card)
 //! -----------------                            -----------------------
-//! Challenge::visa_fdda / mastercard_dda
+//! Challenge::issue
 //! [.disclose(bin_root, disclosure)]
 //! keeps it, sends Challenge::to_bytes  ----->  Challenge::from_bytes(bytes, origin)
 //!                                              taps the card with the challenge's nonce
@@ -17,8 +17,8 @@
 //! If [`VerifyingKey::verify`] succeeds, then, without revealing card data:
 //!
 //! - the trusted CA key `ca` signed the issuer certificate, the issuer key signed the ICC
-//!   certificate, and the ICC key signed the challenge's nonce (for Visa, also the amount
-//!   and currency);
+//!   certificate, and the ICC key signed the challenge's nonce (for Visa, also
+//!   [`VISA_AMOUNT_AUTHORISED`] and [`VISA_CURRENCY_CODE`]);
 //! - neither certificate expired before the challenge's month;
 //! - the issuer identifier matches the start of the PAN;
 //! - the returned [`Nullifier`] is the card's at the challenge's origin and [`Context`]: the
@@ -37,12 +37,13 @@
 //!    within a [`Context`], and optionally ask for BIN attributes under the root of a table
 //!    it trusts; keep it, and send its bytes.
 //! 3. Prover: read the challenge with the origin it authenticated the verifier by. Tap the
-//!    card with the challenge's nonce as `9F37` (for Visa, also its amount and currency in
-//!    the PDOL), look up the CA key the card names, then call [`ProvingKey::prove`] with
-//!    the BIN table of the challenge's root, if it has one. Send the proof and the card's
-//!    RID and `8F`.
+//!    card with the challenge's nonce as `9F37` (for Visa, also [`VISA_AMOUNT_AUTHORISED`]
+//!    and [`VISA_CURRENCY_CODE`] in the PDOL), look up the CA key the card names, then call
+//!    the [`ProvingKey::prove`] of its scheme with the BIN table of the challenge's root, if
+//!    it has one. Send the proof and the card's RID and `8F`.
 //! 4. Verifier: look up that RID and `8F` in its [`CaTable`] for the issued challenge, and
-//!    call [`VerifyingKey::verify`] with both. The table decides which CA keys are trusted.
+//!    call the [`VerifyingKey::verify`] of the key's [`CaKey::scheme`] with both. The table
+//!    decides which CA keys are trusted; the RID decides the scheme.
 //!
 //! Disable debug assertions for dependencies; see [`Proof::to_bytes`].
 //!
@@ -53,7 +54,7 @@
 //! use emv::{BinRoot, BinTable, CaTable, Card, Challenge, Disclosure, Issued, Proof, ProvingKey, Verified, VerifyingKey, YearMonth};
 //!
 //! fn issue(today: YearMonth, bin_root: BinRoot) -> emv::Result<(Challenge<Issued>, Vec<u8>)> {
-//!     let challenge = Challenge::mastercard_dda("verifier.example", today)?
+//!     let challenge = Challenge::issue("verifier.example", today)?
 //!         .disclose(bin_root, Disclosure::COUNTRY | Disclosure::CARD_TYPE);
 //!     let bytes = challenge.to_bytes();
 //!     Ok((challenge, bytes))
@@ -104,7 +105,7 @@ mod witness;
 pub use bin_table::{Attributes, BinRoot, BinTable, CardType, Change, PAN_PREFIX_DIGIT_COUNT, Range};
 pub use ca::{CaKey, CaTable};
 pub use card::{Card, Certificates, MastercardDda, VisaFdda};
-pub use challenge::{Challenge, Context, Issued, Received, Transaction, YearMonth};
+pub use challenge::{Challenge, Context, Issued, Received, VISA_AMOUNT_AUTHORISED, VISA_CURRENCY_CODE, YearMonth};
 pub use disclosure::{Disclosed, Disclosure};
 pub use error::{Error, Result};
 pub use keys::{Proof, ProvingKey, Verified, VerifyingKey, prepare};

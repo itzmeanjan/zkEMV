@@ -66,9 +66,8 @@ impl ProvingKey {
     ///
     /// # Errors
     ///
-    /// - [`Error::SchemeMismatch`]: `challenge` or `card` is for another scheme.
-    /// - [`Error::CaKey`]: `ca` is for another scheme, or expired before the challenge's
-    ///   month.
+    /// - [`Error::SchemeMismatch`]: `ca` or `card` is for another scheme.
+    /// - [`Error::CaKey`]: `ca` expired before the challenge's month.
     /// - [`Error::Length`]: `issuer_pubkey_cert` or `icc_pubkey_cert` has the wrong length.
     /// - [`Error::Card`]: the static data is too long, or, when BIN attributes are asked for,
     ///   a certificate doesn't recover or the PAN has fewer than 12 digits.
@@ -78,7 +77,7 @@ impl ProvingKey {
     /// - [`Error::ProveKit`]: the inputs fail a circuit constraint, e.g. a certificate doesn't
     ///   recover to a key of the scheme's width.
     pub fn prove(&self, challenge: &Challenge<Received>, ca: &CaKey, card: &Card, bins: Option<&BinTable>) -> Result<Proof> {
-        for data in [challenge.scheme(), card.scheme()] {
+        for data in [ca.scheme(), card.scheme()] {
             if data != self.scheme {
                 return Err(Error::SchemeMismatch { key: self.scheme, data });
             }
@@ -92,7 +91,15 @@ impl ProvingKey {
                 table.membership(pan::prefix(card, ca.modulus())?).ok_or(Error::UnknownBin)?
             }
         };
-        let inputs = input_map(self.prover.witness_generator.abi(), challenge.fields(), ca.modulus(), scope, card, &membership)?;
+        let inputs = input_map(
+            self.prover.witness_generator.abi(),
+            self.scheme,
+            challenge.fields(),
+            ca.modulus(),
+            scope,
+            card,
+            &membership,
+        )?;
         provekit(|| self.prover.clone().prove(inputs)).map(Proof)
     }
 
@@ -146,22 +153,21 @@ impl VerifyingKey {
     ///
     /// # Errors
     ///
-    /// - [`Error::SchemeMismatch`]: `challenge` is for another scheme.
-    /// - [`Error::CaKey`]: `ca` is for another scheme, or expired before the challenge's
-    ///   month.
+    /// - [`Error::SchemeMismatch`]: `ca` is for another scheme.
+    /// - [`Error::CaKey`]: `ca` expired before the challenge's month.
     /// - [`Error::PublicInputsMismatch`]: the proof is for another challenge or CA key.
     /// - [`Error::ProveKit`]: the proof is invalid.
     pub fn verify(&self, challenge: Challenge<Issued>, ca: &CaKey, proof: &Proof) -> Result<Verified> {
-        if challenge.scheme() != self.scheme {
+        if ca.scheme() != self.scheme {
             return Err(Error::SchemeMismatch {
                 key: self.scheme,
-                data: challenge.scheme(),
+                data: ca.scheme(),
             });
         }
         let challenge = challenge.into_fields();
         ca.check(&challenge)?;
         let carried = &proof.0.public_inputs.0;
-        let expected = public_inputs(&self.verifier.abi, &public_input_map(&challenge, ca.modulus(), challenge.scope())?)?;
+        let expected = public_inputs(&self.verifier.abi, &public_input_map(self.scheme, &challenge, ca.modulus(), challenge.scope())?)?;
         // `main`'s parameters, then its return value: the BIN attributes and the nullifier.
         let (parameters, outputs) = carried.split_at_checked(expected.len()).ok_or(Error::PublicInputsMismatch)?;
         let &[country, card_type, brand, commercial, nullifier] = outputs else {

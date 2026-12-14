@@ -22,7 +22,7 @@ Each arrow is an RSA signature with public exponent 3 and ISO/IEC 9796-2[^iso979
 For each signature the circuit checks the header, trailer, format, algorithm indicators, key length, exponent and embedded hash; for each certificate it also rebuilds the next key.
 Across the chain, it checks that the issuer identifier matches the PAN[^pan] prefix and that neither certificate has expired.
 
-- **Public inputs:** CA modulus, BIN table Merkle root, nonce `9F37`, current month (YYMM), scope, attributes to disclose; for Visa, also amount `9F02` and currency `5F2A`.
+- **Public inputs:** CA modulus, BIN table Merkle root, nonce, current month (YYMM), scope, attributes to disclose.
 - **Private inputs:** the card's certificates, signature and related data; the card's BIN table range and its Merkle path.
 - **Output:** the disclosed BIN attributes, and a nullifier, the Poseidon2[^poseidon2] hash of the scope and the card's ICC public key: the same for every proof of one card in one verifier scope, unlinkable across scopes.
 - **Not checked:** CA key and issuer certificate revocation, contents of the signed static data. The `emv` crate checks CA key expiry, outside the circuit.
@@ -66,11 +66,11 @@ Each circuit sets these widths and a bound on the static data, then calls `dda`.
 The widths also set the lengths of the key remainders `92` and `9F48`, which Book 2 limits to 36 and 42 bytes.
 
 Each circuit also gives the signed data formats and the terminal data after the nonce.
-Visa fDDA signs the terminal data of Book C-3 table C-1[^9f69] in place of a DDOL, so `visa_fdda` builds that data.
+Visa fDDA signs the terminal data of Book C-3 table C-1[^9f69] in place of a DDOL, so `visa_fdda` builds that data, with the amount and the currency fixed to zero.
 
 | Circuit | Path | Library | Scheme | Key widths in bits (CA / issuer / ICC) | Dynamic signature covers |
 | --- | --- | --- | --- | --- | --- |
-| `visa_fdda` | `circuits/visa/fdda` | `dda` | Visa fDDA | 1984 / 1408 / 1024 | `9F37 ‖ 9F02 ‖ 5F2A ‖ 9F69`[^9f69] |
+| `visa_fdda` | `circuits/visa/fdda` | `dda` | Visa fDDA | 1984 / 1408 / 1024 | `9F37 ‖ 9F02 ‖ 5F2A ‖ 9F69`[^9f69], where `9F02` and `5F2A` are zero |
 | `mastercard_dda` | `circuits/mastercard/dda` | `dda` | Mastercard DDA | 1984 / 1920 / 1152 | `9F37` |
 
 ## Prerequisites
@@ -173,7 +173,7 @@ In short, it reduces both parties' exposure to data breaches.
 
 No.
 zkEMV is an offline protocol built on top of EMV's offline data authentication: it does not need to talk to the card issuer or the payment network.
-On Visa cards, which implement ODA as fast dynamic data authentication (fDDA), each tap also produces a payment cryptogram (ARQC) for the requested amount and currency, and increments the on-chip transaction counter by one.
+On Visa cards, which implement ODA as fast dynamic data authentication (fDDA), each tap also produces a payment cryptogram (ARQC) for an amount of zero in currency code `000`, and increments the on-chip transaction counter by one.
 The zkEMV mobile application running on the user's device discards that ARQC, so no charge occurs.
 But this exposes the card to cloning attacks[^pre-play] if the app or the device itself is malicious.
 

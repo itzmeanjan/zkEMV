@@ -9,9 +9,9 @@ mod common;
 fn prove_verify(c: &mut Criterion) {
     for scheme in [Scheme::VisaFdda, Scheme::MastercardDda] {
         let (pk, vk) = prepare(&common::mock::compiled(scheme)).unwrap();
-        let issued = common::issue(scheme, common::today());
+        let issued = common::issue(common::today());
         let received = common::receive(&issued);
-        let (ca, card) = common::mock::tap(&received);
+        let (ca, card) = common::mock::tap(&received, scheme);
 
         let proof = pk.prove(&received, &ca, &card, None).unwrap();
         vk.verify(issued, &ca, &proof).unwrap();
@@ -35,9 +35,9 @@ fn prove_verify(c: &mut Criterion) {
         group.bench_function("verify", |b| {
             b.iter_batched(
                 || {
-                    let issued = common::issue(scheme, common::today());
+                    let issued = common::issue(common::today());
                     let received = common::receive(&issued);
-                    let (ca, card) = common::mock::tap(&received);
+                    let (ca, card) = common::mock::tap(&received, scheme);
                     let proof = pk.prove(&received, &ca, &card, None).unwrap();
                     (issued, ca, proof)
                 },

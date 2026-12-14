@@ -8,7 +8,7 @@ mod common;
 
 use std::collections::HashSet;
 
-use common::{ORIGIN, ZERO_USD, check, phone, setup, today};
+use common::{ORIGIN, check, phone, setup, today};
 use emv::{Challenge, Context, Scheme};
 
 fn main() -> emv::Result<()> {
@@ -17,7 +17,7 @@ fn main() -> emv::Result<()> {
     let mut voted = HashSet::new();
 
     for name in ["poll-2026-10", "poll-2026-10", "poll-2026-11"] {
-        let challenge = Challenge::visa_fdda(ORIGIN, today()?, ZERO_USD)?.with_context(Context::try_from(name)?);
+        let challenge = Challenge::issue(ORIGIN, today()?)?.with_context(Context::try_from(name)?);
         let response = phone(&pk, &challenge.to_bytes(), ORIGIN)?;
         let nullifier = check(&vk, &table, challenge, &response)?.nullifier;
 

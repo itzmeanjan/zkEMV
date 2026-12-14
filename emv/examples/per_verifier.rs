@@ -8,7 +8,7 @@ mod common;
 
 use std::collections::HashSet;
 
-use common::{ORIGIN, ZERO_USD, check, phone, setup, today};
+use common::{ORIGIN, check, phone, setup, today};
 use emv::{Challenge, Scheme};
 
 fn main() -> emv::Result<()> {
@@ -17,7 +17,7 @@ fn main() -> emv::Result<()> {
     let mut claimed = HashSet::new();
 
     for attempt in 1..=2 {
-        let challenge = Challenge::visa_fdda(ORIGIN, today()?, ZERO_USD)?;
+        let challenge = Challenge::issue(ORIGIN, today()?)?;
         let response = phone(&pk, &challenge.to_bytes(), ORIGIN)?;
         let nullifier = check(&vk, &table, challenge, &response)?.nullifier;
 
@@ -32,7 +32,7 @@ fn main() -> emv::Result<()> {
 
     // The same card at another verifier.
     let other = "other.example";
-    let challenge = Challenge::visa_fdda(other, today()?, ZERO_USD)?;
+    let challenge = Challenge::issue(other, today()?)?;
     let response = phone(&pk, &challenge.to_bytes(), other)?;
     let nullifier = check(&vk, &table, challenge, &response)?.nullifier;
 

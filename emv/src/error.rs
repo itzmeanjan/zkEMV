@@ -6,12 +6,12 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// Error of this crate's functions.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// The card or challenge is for a different scheme than the key.
+    /// The card or CA key is for a different scheme than the proving or verifying key.
     #[error("{key:?} key used with {data:?} data")]
     SchemeMismatch {
         /// The key's scheme.
         key: Scheme,
-        /// The card's or challenge's scheme.
+        /// The card's or CA key's scheme.
         data: Scheme,
     },
 
