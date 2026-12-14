@@ -1,6 +1,6 @@
 //! NIST FIPS 180 SHA-1 known answers.
 
-use super::decode_hex;
+use crate::decode_hex;
 
 #[test]
 fn sha1_empty() {

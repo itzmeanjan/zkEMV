@@ -1,5 +1,3 @@
-//! Mastercard contactless card, DDA: proves a genuine Mastercard chip signed the verifier's nonce.
-
 mod tests;
 
 use emv::{BinMembership, BITS_PER_BYTE, Challenge, FMT_SDAD_DDA, icc_pubkey_remainder_byte_len, issuer_pubkey_remainder_byte_len, Revealed, TrustAnchors};

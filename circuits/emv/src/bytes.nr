@@ -79,3 +79,24 @@ pub fn read<let N: u32, let L: u32>(bytes: [u8; L], at: u32) -> [u8; N] {
 
     out
 }
+
+pub fn decode_hex<let N: u32, let M: u32>(digits: str<N>) -> [u8; M] {
+    assert_eq(N, NIBBLES_PER_BYTE * M, "decode_hex: length mismatch");
+    let digits = digits.as_bytes();
+
+    let mut out = [0; M];
+    for i in 0..M {
+        out[i] = (hex_digit_value(digits[NIBBLES_PER_BYTE * i]) << NIBBLE_BIT_LEN) | hex_digit_value(digits[NIBBLES_PER_BYTE * i + 1]);
+    }
+
+    out
+}
+
+fn hex_digit_value(digit: u8) -> u8 {
+    if (digit >= 0x30) & (digit <= 0x39) {
+        digit - 0x30
+    } else {
+        assert((digit >= 0x61) & (digit <= 0x66), "decode_hex: invalid digit");
+        digit - 0x61 + 10
+    }
+}

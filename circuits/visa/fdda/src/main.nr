@@ -1,5 +1,3 @@
-//! Visa contactless card, fast Dynamic Data Authentication (fDDA): proves a genuine Visa chip signed the verifier's nonce.
-
 mod tests;
 
 use emv::{
@@ -7,7 +5,6 @@ use emv::{
     icc_pubkey_remainder_byte_len, issuer_pubkey_remainder_byte_len, Revealed, TrustAnchors,
 };
 
-/// Book C-3 annex C: the card signs format 05 for offline requests, and 95 for online requests at special purpose readers.
 global VISA_FMT_SDAD_FDDA: u8 = 0x95;
 global CARD_AUTH_RELATED_DATA_BYTE_LEN: u32 = 7;
 
@@ -31,7 +28,6 @@ pub struct Card {
 }
 
 fn main(trust_anchors: pub TrustAnchors, challenge: pub Challenge, card: Card, bin_membership: BinMembership) -> pub Revealed {
-    // Book C-3 table C-1, in place of the DDOL.
     let terminal_data_after_nonce = concat(
         concat(AMOUNT_AUTHORISED, CURRENCY_CODE),
         card.card_auth_related_data,
