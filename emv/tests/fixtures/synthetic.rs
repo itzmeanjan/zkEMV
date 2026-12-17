@@ -9,9 +9,10 @@ use sha1::{Digest, Sha1};
 use crate::{
     GENERATOR, Rng,
     layout::{
-        AIP_TAG_LIST, AMOUNT_AUTHORISED_BYTE_LEN, BER_LONG_LENGTH_FLAG, DECIMAL_BASE, ENVELOPE_BYTE_LEN, FMT_ICC_CERT, FMT_ISSUER_CERT, FMT_SDAD_DDA,
-        HASH_ALG_SHA1, ISSUER_ID_BYTE_LEN, LE_ANY, NIBBLE_PAD, NIBBLES_PER_BYTE, NONCE_BYTE_LEN, P2_RECORD_NUMBER, PAD_BYTE, PAN_BYTE_LEN, PK_ALG_RSA,
-        READ_RECORD_CLA, READ_RECORD_INS, RECORD_TEMPLATE_TAG, RSA_EXPONENT, SERIAL_BYTE_LEN, SFI_SHIFT, STATUS_WORD_SUCCESS, VISA_FMT_SDAD_FDDA,
+        AIP_TAG_LIST, AMOUNT_AUTHORISED_BYTE_LEN, BER_LONG_LENGTH_FLAG, CARD_AUTH_RELATED_DATA_MAX_BYTE_LEN, CARD_AUTH_RELATED_DATA_MIN_BYTE_LEN, DECIMAL_BASE,
+        ENVELOPE_BYTE_LEN, FMT_ICC_CERT, FMT_ISSUER_CERT, FMT_SDAD_DDA, HASH_ALG_SHA1, ISSUER_ID_BYTE_LEN, LE_ANY, NIBBLE_PAD, NIBBLES_PER_BYTE,
+        NONCE_BYTE_LEN, P2_RECORD_NUMBER, PAD_BYTE, PAN_BYTE_LEN, PK_ALG_RSA, READ_RECORD_CLA, READ_RECORD_INS, RECORD_TEMPLATE_TAG, RSA_EXPONENT,
+        SERIAL_BYTE_LEN, SFI_SHIFT, STATUS_WORD_SUCCESS, VISA_FMT_SDAD_FDDA,
     },
     merkle::TREE_DEPTH,
     random_bytes,
@@ -140,6 +141,13 @@ pub(crate) struct SyntheticTap {
     pub(crate) pan: String,
     pub(crate) icc_modulus: Vec<u8>,
     pub(crate) static_data: Vec<u8>,
+    pub(crate) fdda_length_bounds: Vec<FddaLengthBound>,
+}
+
+pub(crate) struct FddaLengthBound {
+    pub(crate) name: &'static str,
+    pub(crate) card_auth_related_data: Vec<u8>,
+    pub(crate) signed_dynamic_app_data: Vec<u8>,
 }
 
 #[derive(Serialize)]
@@ -341,11 +349,11 @@ fn tap(kind: &Kind, ca: &RsaKey, rng: &mut Rng) -> SyntheticTap {
         elements.push(element("92", &rem92, "READ RECORD"));
     }
 
-    let (dynamic_number, terminal_data) = match kind.scheme {
+    let (dynamic_number, terminal_data, card_auth_related_data) = match kind.scheme {
         Scheme::VisaFdda => {
             let atc = random_bytes(rng, ATC_BYTE_LEN);
             let card_auth = [&[FDDA_VERSION][..], &random_bytes(rng, CARD_RANDOM_BYTE_LEN), &[0; CTQ_BYTE_LEN]].concat();
-            let terminal_data = [&terminal.nonce[..], &terminal.amount_authorised, &terminal.currency_code, &card_auth].concat();
+            let terminal_data = [&terminal.nonce[..], &terminal.amount_authorised, &terminal.currency_code].concat();
             let pdol = const_hex::decode("9F66049F02069F03069F1A0295055F2A029A039C019F3704").unwrap();
             elements.extend([
                 element("9F38", &pdol, "SELECT AID"),
@@ -355,15 +363,24 @@ fn tap(kind: &Kind, ca: &RsaKey, rng: &mut Rng) -> SyntheticTap {
             if kind.oda_record.is_some() {
                 elements.push(element("9F4A", &AIP_TAG_LIST, "READ RECORD"));
             }
-            (atc, terminal_data)
+            (atc, terminal_data, card_auth)
         }
         Scheme::MastercardDda => {
             elements.push(element("9F4A", &AIP_TAG_LIST, "READ RECORD"));
-            (random_bytes(rng, ICC_DYNAMIC_NUMBER_BYTE_LEN), terminal.nonce.clone())
+            (random_bytes(rng, ICC_DYNAMIC_NUMBER_BYTE_LEN), terminal.nonce.clone(), Vec::new())
         }
     };
     let dynamic = [&[byte_len(&dynamic_number)][..], &dynamic_number].concat();
-    elements.push(element("9F4B", &sdad(&icc, kind.sdad_format, &dynamic, &terminal_data), kind.sdad_source));
+    let sign = |card_auth_related_data: &[u8]| sdad(&icc, kind.sdad_format, &dynamic, &[&terminal_data, card_auth_related_data].concat());
+    elements.push(element("9F4B", &sign(&card_auth_related_data), kind.sdad_source));
+
+    let fdda_length_bounds = match kind.scheme {
+        Scheme::VisaFdda => vec![
+            FddaLengthBound::new("SHORTEST", CARD_AUTH_RELATED_DATA_MIN_BYTE_LEN, &card_auth_related_data, sign),
+            FddaLengthBound::new("LONGEST", CARD_AUTH_RELATED_DATA_MAX_BYTE_LEN, &card_auth_related_data, sign),
+        ],
+        Scheme::MastercardDda => Vec::new(),
+    };
 
     let json = pretty(&TapJson {
         synthetic: true,
@@ -387,6 +404,19 @@ fn tap(kind: &Kind, ca: &RsaKey, rng: &mut Rng) -> SyntheticTap {
         pan,
         icc_modulus: icc.modulus(),
         static_data,
+        fdda_length_bounds,
+    }
+}
+
+impl FddaLengthBound {
+    fn new(name: &'static str, byte_len: usize, card_auth_related_data: &[u8], sign: impl Fn(&[u8]) -> Vec<u8>) -> Self {
+        let mut resized = card_auth_related_data.to_vec();
+        resized.resize(byte_len, PAD_BYTE);
+        Self {
+            name,
+            signed_dynamic_app_data: sign(&resized),
+            card_auth_related_data: resized,
+        }
     }
 }
 

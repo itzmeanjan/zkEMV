@@ -31,6 +31,7 @@ fn main(
         card,
         [FMT_SDAD_DDA],
         [],
+        BoundedVec::<u8, 0>::new(),
         bin_membership,
     )
 }

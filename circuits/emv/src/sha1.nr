@@ -748,17 +748,14 @@ pub fn digest_words_var<let P: u32, let S: u32>(
 ) -> [Field; DIGEST_WORD_COUNT] {
     let len = tail.len();
 
-    // Safety: boolean, one flag set, at index `len`.
+    // Safety: only the flag at index `len` can be nonzero, and the flags sum to 1.
     let end: [Field; S + 1] = unsafe { one_hot(len) };
     let mut count = 0;
-    let mut at = 0;
     for j in 0..S + 1 {
-        assert_eq(end[j] * end[j], end[j]);
+        assert_eq(end[j] * (len as Field - j as Field), 0);
         count += end[j];
-        at += end[j] * j as Field;
     }
     assert_eq(count, 1);
-    assert_eq(at, len as Field);
 
     let mut bytes = [
         0; ((P + S + PADDING_MIN_BYTE_LEN + BLOCK_BYTE_LEN - 1) / BLOCK_BYTE_LEN) * BLOCK_BYTE_LEN

@@ -19,6 +19,8 @@ pub(crate) const VISA_FMT_SDAD_FDDA: u8 = 0x95;
 
 pub(crate) const NONCE_BYTE_LEN: usize = 4;
 pub(crate) const AMOUNT_AUTHORISED_BYTE_LEN: usize = 6;
+pub(crate) const CARD_AUTH_RELATED_DATA_MIN_BYTE_LEN: usize = 5;
+pub(crate) const CARD_AUTH_RELATED_DATA_MAX_BYTE_LEN: usize = 16;
 pub(crate) const ISSUER_ID_BYTE_LEN: usize = 4;
 pub(crate) const SERIAL_BYTE_LEN: usize = 3;
 pub(crate) const PAN_BYTE_LEN: usize = 10;

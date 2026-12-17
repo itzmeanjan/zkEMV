@@ -52,7 +52,7 @@ pub global CARD: Card = Card {
     signed_dynamic_app_data: decode_hex(
         "c1225a90496845e68a4ffb4298e8458782f122aec565dce6ed40d3011783818dd45a9c5c73ed73a786a8eb1244f53b34322bea8aaf037f7e669cb7f373a8a6e03182a95685f4de4e1aa5e3be091714f4edd5f97076bd5b33f4ebc85eefb1ec27747e24b0846110f92b71fb24639028184b208d55aa23f1033506f54138b915ef",
     ),
-    card_auth_related_data: decode_hex("013b1ba9a80000"),
+    card_auth_related_data: BoundedVec::from_array(decode_hex::<_, 7>("013b1ba9a80000")),
 };
 
 pub global BIN_MEMBERSHIP: BinMembership = BinMembership {
@@ -90,3 +90,16 @@ pub global BIN_MEMBERSHIP: BinMembership = BinMembership {
         0x17d3d12b17fe762de4b835b2180b012e808816a7f2ff69ecb9d65188235d8fd4,
     ],
 };
+
+pub global SHORTEST_CARD_AUTH_RELATED_DATA: [u8; 5] = decode_hex("013b1ba9a8");
+
+pub global SHORTEST_SIGNED_DYNAMIC_APP_DATA: [u8; 128] = decode_hex(
+    "055c57c5c683f8ed13ed7b28324577cf137587ac11a9861b9ac130c1bd94e349f5e306f688a59f6a3495a0db19ac1ddd61a121ef6917f5247fc2920f4411072d47ce543d827b25361293162b1c0d56c44a44b4d8f08cac9b695073dd3f60edbac455fab12162ff56fa4f1c32e90232640dcb364be2bd79808a92d41cf18a62d5",
+);
+
+pub global LONGEST_CARD_AUTH_RELATED_DATA: [u8; 16] =
+    decode_hex("013b1ba9a80000bbbbbbbbbbbbbbbbbb");
+
+pub global LONGEST_SIGNED_DYNAMIC_APP_DATA: [u8; 128] = decode_hex(
+    "5fa3ce8e01983306ebefff5adc7027238f1cc822043b7b7ad13cfcd45c584afd37aa95fc50038b1cbf7eade4480ad8ac48ccbb279fe1ce67b57a9d92a1ab8397a789afdac4701f3b782b834c2fb0f25ee7233299fc3859eec0341be5715aca0b44db694829ea370b2847d9f2a1b347bcdd4e527d9c9304b64a2a81cc2b9069db",
+);

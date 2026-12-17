@@ -298,10 +298,11 @@ impl<let K: u32> IccKey<K> {
 
 impl<let K: u32> SdadRecoveredData<K> {
     /// Book 2 section 6.5.2, table 17.
-    pub fn verify_dynamic_signature<let F: u32, let T: u32>(
+    pub fn verify_dynamic_signature<let F: u32, let T: u32, let V: u32>(
         self,
         formats: [u8; F],
         terminal_data: [u8; T],
+        terminal_data_tail: BoundedVec<u8, V>,
     ) -> AuthenticatedCard<K> {
         let m = self.bytes;
         assert_envelope(m, formats);
@@ -315,10 +316,13 @@ impl<let K: u32> SdadRecoveredData<K> {
                 <= K - DYNAMIC_DATA_OFFSET - HASH_AND_TRAILER_BYTE_LEN,
             "ICC dynamic data overruns signed data",
         );
-        assert_hash(
-            m,
-            sha1::digest_words(bytes::concat(hashed_body(m), terminal_data)),
-        );
+        let input = bytes::concat(hashed_body(m), terminal_data);
+        let digest = if V == 0 {
+            sha1::digest_words(input)
+        } else {
+            sha1::digest_words_var(input, terminal_data_tail)
+        };
+        assert_hash(m, digest);
 
         AuthenticatedCard { icc_modulus: self.icc_modulus, pan: self.pan }
     }

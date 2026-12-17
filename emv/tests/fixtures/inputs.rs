@@ -29,6 +29,7 @@ enum Value {
 pub(crate) struct Inputs {
     params: Vec<(&'static str, Value)>,
     icc_modulus: Vec<u8>,
+    byte_arrays: Vec<(String, Vec<u8>)>,
 }
 
 impl Inputs {
@@ -100,7 +101,7 @@ impl Inputs {
         );
         let sdad = ("signed_dynamic_app_data", bytes(&tag(&tap, "9F4B")));
         let card = match kind.scheme {
-            Scheme::VisaFdda => vec![certificates, sdad, ("card_auth_related_data", bytes(&tag(&tap, "9F69")))],
+            Scheme::VisaFdda => vec![certificates, sdad, ("card_auth_related_data", Value::BoundedBytes(tag(&tap, "9F69")))],
             Scheme::MastercardDda => vec![certificates, sdad],
         };
         params.push(("card", Value::Struct("Card", card)));
@@ -125,6 +126,16 @@ impl Inputs {
         Self {
             params,
             icc_modulus: synthetic.icc_modulus.clone(),
+            byte_arrays: synthetic
+                .fdda_length_bounds
+                .iter()
+                .flat_map(|bound| {
+                    [
+                        (format!("{}_CARD_AUTH_RELATED_DATA", bound.name), bound.card_auth_related_data.clone()),
+                        (format!("{}_SIGNED_DYNAMIC_APP_DATA", bound.name), bound.signed_dynamic_app_data.clone()),
+                    ]
+                })
+                .collect(),
         }
     }
 
@@ -151,6 +162,9 @@ impl Inputs {
                 unreachable!("parameters are structs")
             };
             lines.push(format!("\npub global {}: {ty} = {};", name.to_uppercase(), value.noir()));
+        }
+        for (name, value) in &self.byte_arrays {
+            lines.push(format!("\npub global {name}: [u8; {}] = {};", value.len(), bytes(value).noir()));
         }
         lines.join("\n") + "\n"
     }
