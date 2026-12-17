@@ -98,10 +98,8 @@ fn malformed_challenges_are_errors() {
         challenge[..challenge.len() - 1].to_vec(),
         challenge[..3].to_vec(),
         [&challenge[..], &[0]].concat(),
-        // Context length: the second-to-last byte of a challenge without a context.
         with(challenge.len() - 2, 3),
         [&challenge[..challenge.len() - 2], &[1, 0xFF], &[0]].concat(),
-        // Disclosure: the last byte when nothing is asked.
         with(challenge.len() - 1, 0x10),
         with(challenge.len() - 1, 1),
     ];
@@ -110,7 +108,6 @@ fn malformed_challenges_are_errors() {
         assert!(matches!(err, Error::Challenge(_)), "{bytes:02x?}: {err}");
     }
 
-    // Year at byte 4 (years since 2000), month at byte 5.
     for bytes in [with(5, 0), with(5, 13), with(4, 100)] {
         let err = Challenge::from_bytes(&bytes, ORIGIN).unwrap_err();
         assert!(matches!(err, Error::YearMonth { .. }), "{bytes:02x?}: {err}");

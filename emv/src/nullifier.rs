@@ -14,7 +14,6 @@ const SCOPE_INDEX: usize = DOMAIN_SEPARATOR_INDEX + 1;
 const FIRST_LANE_INDEX: usize = SCOPE_INDEX + 1;
 const HASH_INPUT_FIELD_COUNT: usize = FIRST_LANE_INDEX + LANE_COUNT;
 
-/// noir-lang/poseidon's sponge: t = 4, rate 3, the input length times 2^64 in the capacity lane.
 const SPONGE_WIDTH: usize = 4;
 const SPONGE_RATE: usize = SPONGE_WIDTH - 1;
 const LENGTH_TAG_SCALE: u128 = 1 << u64::BITS;
@@ -45,8 +44,6 @@ pub(crate) fn to_be_bytes(f: Fr) -> [u8; FIELD_BYTE_LEN] {
     out
 }
 
-/// The circuit's nullifier: Poseidon2 of `[NULLIFIER_DOMAIN_SEPARATOR, scope, m₀, …, m₅]`,
-/// the modulus in 31-byte lanes. `None` if the modulus exceeds the six lanes.
 pub(crate) fn nullifier(icc_modulus: &[u8], scope: Fr) -> Option<Fr> {
     let mut input = vec![domain_separator(NULLIFIER_DOMAIN_SEPARATOR), scope];
     input.extend(lanes(icc_modulus));
@@ -73,8 +70,6 @@ fn lanes(bytes: &[u8]) -> impl Iterator<Item = Fr> + '_ {
     bytes.chunks(LANE_BYTE_LEN).map(Fr::from_be_bytes_mod_order)
 }
 
-/// noir-lang/poseidon's `Poseidon2::hash`: t = 4, rate 3, the input length times 2^64 in
-/// the capacity lane, a permutation per block including a final partial one, output lane 0.
 pub(crate) fn hash(input: &[Fr]) -> Fr {
     let mut state = [Fr::zero(); SPONGE_WIDTH];
     if let Some(capacity) = state.last_mut() {
@@ -107,8 +102,6 @@ mod tests {
         const_hex::encode(f.into_bigint().to_bytes_be())
     }
 
-    /// noir-lang/poseidon v0.3.0's own vectors (`test_poseidon2_1` and `_3`), one partial
-    /// and one full block.
     #[test]
     fn hash_matches_the_circuits() {
         assert_eq!(
@@ -119,7 +112,6 @@ mod tests {
         assert_eq!(hex(hash(&full)), "0f1badcd0d52ced816fb6e6826fdf66ada038135d53cbb993f320ca6529223cd");
     }
 
-    /// The circuits' nullifier test checks the same value.
     #[test]
     fn nullifier_known_answer() {
         let modulus: Vec<u8> = (1..=128).collect();

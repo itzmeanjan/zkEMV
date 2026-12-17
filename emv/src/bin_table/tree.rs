@@ -6,10 +6,8 @@ use crate::nullifier::hash;
 pub(crate) const TREE_DEPTH: usize = 24;
 const TREE_ARITY: usize = 2;
 
-/// Nodes past a level's end are empty subtrees.
 #[derive(Clone, Debug)]
 pub(crate) struct Tree {
-    /// Leaves first.
     levels: Vec<Vec<Fr>>,
     empty_roots: Vec<Fr>,
 }
@@ -53,7 +51,6 @@ impl Tree {
         siblings
     }
 
-    /// `slot < 2^TREE_DEPTH`.
     pub(crate) fn set(&mut self, slot: usize, leaf: Fr) {
         let mut index = slot;
         let mut node = leaf;

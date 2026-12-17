@@ -1,17 +1,9 @@
-//! Use case 3, card attributes from a BIN table: a free trial for consumer cards that aren't
-//! prepaid. The verifier asks only for the card type and whether the card is commercial; it
-//! learns neither the country, nor the brand, nor the BIN.
-//!
-//! `cargo run --release --example bin_attributes`, after compiling the circuits with
-//! `nargo compile --workspace`.
-
 mod common;
 
 use common::{ORIGIN, bins, check, phone, setup, today};
 use emv::{CardType, Challenge, Disclosure, Scheme, Verified};
 
 fn main() -> emv::Result<()> {
-    // The verifier pins the root of a table it trusts; the phone holds the table itself.
     let root = bins()?.root();
     println!("BIN table root 0x{}", const_hex::encode(root.to_bytes()));
 

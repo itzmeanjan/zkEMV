@@ -15,7 +15,6 @@ use common::{
 
 const SCHEMES: [Scheme; 2] = [Scheme::VisaFdda, Scheme::MastercardDda];
 
-/// Keys go through a bytes round trip, so every test also covers key serialization.
 fn keys(scheme: Scheme) -> &'static (ProvingKey, VerifyingKey) {
     static VISA: OnceLock<(ProvingKey, VerifyingKey)> = OnceLock::new();
     static MASTERCARD: OnceLock<(ProvingKey, VerifyingKey)> = OnceLock::new();
@@ -35,7 +34,6 @@ fn keys(scheme: Scheme) -> &'static (ProvingKey, VerifyingKey) {
     })
 }
 
-/// The synthetic BIN table: one range per synthetic tap's BIN.
 fn bins() -> &'static BinTable {
     static TABLE: OnceLock<BinTable> = OnceLock::new();
     TABLE.get_or_init(|| {
@@ -44,14 +42,12 @@ fn bins() -> &'static BinTable {
     })
 }
 
-/// Proofs go through a bytes round trip, so every test also covers proof serialization.
 fn prove(challenge: &Challenge<Received>, scheme: Scheme) -> emv::Result<Proof> {
     let (ca, card) = tap(challenge, scheme);
     let proof = keys(scheme).0.prove(challenge, &ca, &card, Some(bins()))?;
     Proof::from_bytes(&proof.to_bytes()?)
 }
 
-/// A proof whose issued challenge is gone, so no challenge can verify it.
 fn stale_proof(scheme: Scheme) -> &'static (Challenge<Received>, Proof) {
     static VISA: OnceLock<(Challenge<Received>, Proof)> = OnceLock::new();
     static MASTERCARD: OnceLock<(Challenge<Received>, Proof)> = OnceLock::new();
@@ -85,7 +81,6 @@ fn fixture_icc_modulus(fixture: &str) -> Vec<u8> {
     common::mock::unhex(&common::mock::read_json(&path)["testIccKey"]["modulus"])
 }
 
-/// A Visa card whose ICC certificate also signs static data, and whose SDAD has format 05.
 #[test]
 fn visa_card_with_static_data_proves_and_verifies() {
     let issued = disclosing(Disclosure::ALL);
@@ -97,7 +92,6 @@ fn visa_card_with_static_data_proves_and_verifies() {
     let proof = keys(Scheme::VisaFdda).0.prove(&received, &ca, &card, Some(bins())).unwrap();
     let verified = keys(Scheme::VisaFdda).1.verify(issued, &ca, &proof).unwrap();
     assert_eq!(verified.nullifier, expected);
-    // The fixture generator's `KINDS`: this tap's BIN is its own range.
     assert_eq!(
         verified.bin,
         Disclosed {
@@ -119,7 +113,6 @@ fn in_context(name: &str) -> Challenge<Issued> {
     issue(today()).with_context(Context::try_from(name).unwrap())
 }
 
-/// The circuit's nullifier equals the host's.
 #[test]
 fn nullifier_is_the_cards_at_the_origin_and_context() {
     for scheme in SCHEMES {
@@ -141,7 +134,6 @@ fn nullifier_repeats_only_within_a_context() {
     assert_ne!(poll_a, origin);
 }
 
-/// E.g. a prover relaying another verifier's challenge.
 #[test]
 fn proof_for_another_origin_is_rejected() {
     for issued in [issue(today()), in_context("poll-a")] {
@@ -155,7 +147,6 @@ fn proof_for_another_origin_is_rejected() {
     }
 }
 
-/// The nullifier is the proof's last public input; ProveKit binds it like the others.
 #[test]
 fn forged_nullifier_is_rejected() {
     let issued = issue(today());
@@ -172,8 +163,6 @@ fn forged_nullifier_is_rejected() {
     assert!(matches!(err, Error::ProveKit(_)), "{err}");
 }
 
-/// Both synthetic certificates expire in December 2049 (the fixture
-/// generator's `CERT_EXPIRY_MMYY`).
 #[test]
 fn certificates_are_valid_through_their_expiry_month() {
     for scheme in SCHEMES {
@@ -196,12 +185,8 @@ fn proof_for_another_challenge_is_rejected() {
     }
 }
 
-/// The card signs whatever the prover sends it, so a prover can answer an altered
-/// challenge; the verifier must reject that proof.
 #[test]
 fn altered_challenge_is_rejected() {
-    // Offsets in `Challenge::to_bytes`: nonce 0..4, year 4, month 5. Each alteration keeps
-    // the bytes a valid challenge.
     let alterations = [
         (Scheme::VisaFdda, 0),
         (Scheme::VisaFdda, 5),
@@ -219,14 +204,11 @@ fn altered_challenge_is_rejected() {
     }
 }
 
-/// Real keys from the repository's CA key table, which the synthetic taps don't chain to.
 fn data_table() -> CaTable {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../resources/data/certificate-authority-public-keys.json");
     CaTable::from_json(&std::fs::read(path).unwrap()).unwrap()
 }
 
-/// The proof is under the test CA key; the verifier's table maps the card's RID and `8F`
-/// to Visa's real key `09` instead.
 #[test]
 fn other_ca_key_is_rejected() {
     let issued = issue(today());
@@ -237,12 +219,9 @@ fn other_ca_key_is_rejected() {
     assert!(matches!(err, Error::PublicInputsMismatch), "{err}");
 }
 
-/// `verify` re-checks the key against its own challenge, whatever challenge it was looked
-/// up for.
 #[test]
 fn ca_key_must_fit_the_verified_challenge() {
     let (_, proof) = stale_proof(Scheme::MastercardDda);
-    // Mastercard `06` expires 2028-12-31 in the repository's CA key table.
     let ca = data_table()
         .lookup(&issue(YearMonth::new(2028, 12).unwrap()), Scheme::MastercardDda.rid(), 0x06)
         .unwrap();
@@ -265,13 +244,10 @@ fn proof_is_rejected_by_other_schemes_key() {
     assert!(keys(Scheme::MastercardDda).1.verify(issued, &ca, &proof).is_err());
 }
 
-/// Rewriting the public inputs a proof carries, to match another challenge, must break
-/// the proof itself: ProveKit binds them into the transcript.
 #[test]
 fn forged_public_inputs_are_rejected() {
     let (challenge, proof) = stale_proof(Scheme::MastercardDda);
     let issued = issue(today());
-    // After `trust_anchors`: the CA modulus's 17 limbs and the BIN root.
     let nonce_at = 18;
     let mut forged: NoirProof = file::deserialize(&proof.to_bytes().unwrap()).unwrap();
     for (i, &b) in issued.nonce().iter().enumerate() {
@@ -286,7 +262,6 @@ fn forged_public_inputs_are_rejected() {
     assert!(matches!(err, Error::ProveKit(_)), "{err}");
 }
 
-/// The CA key's RID decides the scheme; a key of another scheme is refused before ProveKit runs.
 #[test]
 fn ca_key_of_other_scheme_is_refused() {
     let (challenge, proof) = stale_proof(Scheme::MastercardDda);
@@ -362,7 +337,6 @@ fn disclosing(disclosure: Disclosure) -> Challenge<Issued> {
     issue(today()).disclose(bins().root(), disclosure)
 }
 
-/// The fixture generator's `KINDS`; brand codes index the fixture's brand list.
 fn synthetic_attributes(scheme: Scheme) -> (Disclosed, &'static str) {
     match scheme {
         Scheme::VisaFdda => (
@@ -436,7 +410,6 @@ fn disclosure_needs_the_challenges_bin_table() {
     let err = pk.prove(&received, &ca, &card, None).unwrap_err();
     assert!(matches!(err, Error::BinTable(_)), "{err}");
 
-    // Without the Visa tap's range, in slot 0.
     let mut other = bins().clone();
     other.remove(0).unwrap();
     let err = pk.prove(&received, &ca, &card, Some(&other)).unwrap_err();
@@ -448,12 +421,10 @@ fn disclosure_needs_the_challenges_bin_table() {
     assert!(matches!(err, Error::UnknownBin), "{err}");
 }
 
-/// The prover answers a challenge that asks for less.
 #[test]
 fn altered_disclosure_is_rejected() {
     let issued = disclosing(Disclosure::ALL);
     let mut bytes = issued.to_bytes();
-    // The disclosure byte precedes the 32-byte root; bit 0 is the country.
     let at = bytes.len() - 33;
     bytes[at] = 1;
     let altered = Challenge::from_bytes(&bytes, common::ORIGIN).unwrap();
@@ -463,8 +434,6 @@ fn altered_disclosure_is_rejected() {
     assert!(matches!(err, Error::PublicInputsMismatch), "{err}");
 }
 
-/// The circuit's outputs are the last five public inputs: country, card type, brand,
-/// commercial, nullifier.
 #[test]
 fn forged_bin_attributes_are_rejected() {
     let forge = |disclosure, add: u8| {
@@ -482,7 +451,6 @@ fn forged_bin_attributes_are_rejected() {
     };
     let err = forge(Disclosure::ALL, 1);
     assert!(matches!(err, Error::ProveKit(_)), "{err}");
-    // An attribute not asked for must be 0.
     let err = forge(Disclosure::NONE, 5);
     assert!(matches!(err, Error::PublicInputsMismatch), "{err}");
 }

@@ -28,8 +28,6 @@ fn prove_verify(c: &mut Criterion) {
         group.measurement_time(Duration::from_secs(20));
         group.bench_function("prove", |b| b.iter(|| pk.prove(&received, &ca, &card, None).unwrap()));
 
-        // Verifying consumes the issued challenge, so each iteration proves a fresh one
-        // first, untimed; the short times keep that setup to a few dozen proofs.
         group.warm_up_time(Duration::from_millis(100));
         group.measurement_time(Duration::from_secs(1));
         group.bench_function("verify", |b| {

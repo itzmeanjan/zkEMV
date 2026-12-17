@@ -8,11 +8,9 @@ use crate::{
     nullifier,
 };
 
-/// EMV's two-digit years.
 const FIRST_YEAR: u16 = 2000;
 const MAX_YY: u8 = 99;
 const MONTHS: std::ops::RangeInclusive<u8> = 1..=12;
-/// YYMM: the year above two decimal digits.
 const YY_SCALE: u16 = 100;
 
 /// Amount, Authorised `9F02` that a Visa fDDA tap sends in the PDOL and the card signs:
@@ -28,7 +26,6 @@ const NO_CONTEXT: u8 = 0;
 /// is valid until the end of its expiry month.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct YearMonth {
-    /// Years since 2000.
     yy: u8,
     month: u8,
 }
@@ -57,7 +54,6 @@ impl YearMonth {
         self.month
     }
 
-    /// The circuit's `today_yymm`, e.g. `2609`.
     pub(crate) fn yymm(self) -> u16 {
         u16::from(self.yy).saturating_mul(YY_SCALE).saturating_add(self.month.into())
     }
@@ -146,7 +142,6 @@ pub(crate) struct Fields {
     pub(crate) today: YearMonth,
     pub(crate) origin: String,
     pub(crate) context: Option<Context>,
-    /// `Some` exactly when an attribute is asked for.
     pub(crate) bin: Option<(BinRoot, Disclosure)>,
 }
 

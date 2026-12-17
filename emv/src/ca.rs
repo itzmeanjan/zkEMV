@@ -7,7 +7,6 @@ use crate::{
     layout::{BITS_PER_BYTE, BYTE_TOP_BIT, RID_BYTE_LEN, RSA_EXPONENT},
 };
 
-/// `YYYY-MM-DD`.
 const DATE_PART_DIGIT_COUNTS: [usize; 3] = [4, 2, 2];
 const MONTHS: std::ops::RangeInclusive<u8> = 1..=12;
 
@@ -25,7 +24,6 @@ struct Entry {
     index: u8,
     exponent: Vec<u8>,
     modulus: Vec<u8>,
-    /// Year and month; valid until the end of that month.
     expires: Option<(u16, u8)>,
 }
 
@@ -103,7 +101,6 @@ impl CaKey {
         &self.modulus
     }
 
-    /// Repeated by `prove` and `verify`, which may get a key looked up for another challenge.
     pub(crate) fn check(&self, challenge: &Fields) -> Result<()> {
         if self.expires.is_some_and(|expires| expires < (challenge.today.year(), challenge.today.month())) {
             return Err(Error::CaKey("the key expired before the challenge's month"));
@@ -112,7 +109,6 @@ impl CaKey {
     }
 }
 
-/// Exactly `bits` long, as the circuit requires; `bits` is a multiple of 8.
 fn has_bits(modulus: &[u8], bits: usize) -> bool {
     modulus.len() == bits / BITS_PER_BYTE && modulus.first().is_some_and(|&b| b & BYTE_TOP_BIT != 0)
 }

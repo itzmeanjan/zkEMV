@@ -1,9 +1,3 @@
-//! Use case 1, once per card per verifier: a free trial one card can claim once.
-//! Another verifier sees an unrelated nullifier, so the two can't link the card.
-//!
-//! `cargo run --release --example per_verifier`, after compiling the circuits with
-//! `nargo compile --workspace`.
-
 mod common;
 
 use std::collections::HashSet;
@@ -13,7 +7,6 @@ use emv::{Challenge, Scheme};
 
 fn main() -> emv::Result<()> {
     let (pk, vk, table) = setup(Scheme::VisaFdda)?;
-    // The verifier's record of claimed trials; in production, a unique database column.
     let mut claimed = HashSet::new();
 
     for attempt in 1..=2 {
@@ -30,7 +23,6 @@ fn main() -> emv::Result<()> {
         println!("attempt {attempt}: nullifier 0x{} {outcome}", const_hex::encode(nullifier.to_bytes()));
     }
 
-    // The same card at another verifier.
     let other = "other.example";
     let challenge = Challenge::issue(other, today()?)?;
     let response = phone(&pk, &challenge.to_bytes(), other)?;

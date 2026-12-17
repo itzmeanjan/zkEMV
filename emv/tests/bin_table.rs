@@ -35,7 +35,6 @@ fn bytes(v: &Value) -> Vec<u8> {
     serde_json::to_vec(v).unwrap()
 }
 
-/// A 6-digit BIN split around an 8-digit one, and a gap before the next BIN.
 fn small() -> BinTable {
     BinTable::from_json(&bytes(&doc(&[
         entry(0, 457_100_000_000, 457_100_399_999, "VISA/DANKORT"),

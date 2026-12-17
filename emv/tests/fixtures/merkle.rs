@@ -1,6 +1,3 @@
-//! Merkle paths in the BIN table's tree, which `emv::BinTable` keeps private: leaf layout
-//! and node hash as in its docs and the circuits.
-
 use ark_bn254::Fr;
 use ark_ff::{BigInteger, PrimeField};
 use num_bigint::BigUint;
@@ -20,12 +17,10 @@ const BRAND_CODE_BIT_LEN: u32 = u8::BITS;
 const COMMERCIAL_FLAG_BIT_LEN: u32 = 1;
 const LEAF_VERSION: u128 = 1;
 
-/// noir-lang/poseidon's sponge: t = 4, rate 3, the input length times 2^64 in the capacity lane.
 const SPONGE_WIDTH: usize = 4;
 const SPONGE_RATE: usize = SPONGE_WIDTH - 1;
 const LENGTH_TAG_SCALE: u128 = 1 << u64::BITS;
 
-/// Codes start at 1: card type by [`CARD_TYPES`], brand by the table's brand list.
 pub(crate) fn card_type_code(range: &Value) -> u128 {
     code(CARD_TYPES.iter().position(|&t| range["type"] == t))
 }
@@ -34,7 +29,6 @@ pub(crate) fn brand_code(table: &Value, range: &Value) -> u128 {
     code(table["brands"].as_array().unwrap().iter().position(|b| *b == range["brand"]))
 }
 
-/// The siblings of `slot`, leaf level first.
 pub(crate) fn path(table: &Value, slot: usize) -> Vec<BigUint> {
     let ranges = table["ranges"].as_array().unwrap();
     let mut nodes = vec![Fr::from(0_u8); ranges.iter().map(|r| slot_of(r) + 1).max().unwrap_or_default()];

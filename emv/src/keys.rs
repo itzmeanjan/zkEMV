@@ -168,7 +168,6 @@ impl VerifyingKey {
         ca.check(&challenge)?;
         let carried = &proof.0.public_inputs.0;
         let expected = public_inputs(&self.verifier.abi, &public_input_map(self.scheme, &challenge, ca.modulus(), challenge.scope())?)?;
-        // `main`'s parameters, then its return value: the BIN attributes and the nullifier.
         let (parameters, outputs) = carried.split_at_checked(expected.len()).ok_or(Error::PublicInputsMismatch)?;
         let &[country, card_type, brand, commercial, nullifier] = outputs else {
             return Err(Error::PublicInputsMismatch);
@@ -178,7 +177,6 @@ impl VerifyingKey {
         }
         let disclosure = challenge.bin.map(|(_, d)| d).unwrap_or_default();
         let bin = Disclosed::from_outputs(disclosure, [country, card_type, brand, commercial]).ok_or(Error::PublicInputsMismatch)?;
-        // A `Verifier` is consumed by one verification.
         provekit(|| self.verifier.clone().verify(&proof.0))?;
         Ok(Verified {
             nullifier: Nullifier::from_field(nullifier),
@@ -253,7 +251,6 @@ impl Proof {
     }
 }
 
-/// Runs a ProveKit call, returning its panics as errors.
 fn provekit<T>(f: impl FnOnce() -> anyhow::Result<T>) -> Result<T> {
     match catch_unwind(AssertUnwindSafe(f)) {
         Ok(result) => Ok(result?),

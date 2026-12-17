@@ -5,14 +5,12 @@ use crate::{
     layout::{BITS_PER_BYTE, ICC_PUBKEY_REMAINDER_MAX_BYTE_LEN, ISSUER_PUBKEY_REMAINDER_MAX_BYTE_LEN, RID_BYTE_LEN},
 };
 
-/// The circuits' `CA_PUBKEY_BIT_LEN` and each one's `ISSUER_PUBKEY_BIT_LEN` and `ICC_PUBKEY_BIT_LEN`.
 const CA_PUBKEY_BIT_LEN: usize = 1984;
 const VISA_ISSUER_PUBKEY_BIT_LEN: usize = 1408;
 const VISA_ICC_PUBKEY_BIT_LEN: usize = 1024;
 const MASTERCARD_ISSUER_PUBKEY_BIT_LEN: usize = 1920;
 const MASTERCARD_ICC_PUBKEY_BIT_LEN: usize = 1152;
 
-/// Every circuit's `main` parameters, in order.
 const PARAMETERS: [&str; 4] = ["trust_anchors", "challenge", CARD_PARAMETER, "bin_membership"];
 const CARD_PARAMETER: &str = "card";
 
@@ -90,8 +88,6 @@ impl Scheme {
             .saturating_sub(self.issuer_pubkey_byte_len())
     }
 
-    /// The fields of `main`'s `card` parameter, in order: the only part of the ABI that
-    /// differs between the schemes.
     const fn card_fields(self) -> &'static [&'static str] {
         match self {
             Self::VisaFdda => &["certificates", "signed_dynamic_app_data", "card_auth_related_data"],

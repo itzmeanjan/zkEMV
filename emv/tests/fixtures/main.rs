@@ -1,6 +1,3 @@
-//! Writes everything generated from the synthetic taps: the circuits' fixtures and each
-//! tap's test vectors in its circuit. Run by `make fixtures`.
-
 mod inputs;
 mod layout;
 mod merkle;
@@ -15,10 +12,8 @@ use rand_chacha::{ChaCha20Rng, rand_core::RngCore};
 use inputs::Inputs;
 use synthetic::KINDS;
 
-/// Named in the generated files.
 const GENERATOR: &str = "emv/tests/fixtures";
 
-/// Seeded, so the generated files are the same on every run and platform.
 type Rng = ChaCha20Rng;
 
 fn repository() -> PathBuf {
@@ -56,7 +51,6 @@ fn generate_fixtures() {
     }
 }
 
-/// A `u32` global declared in the circuit's main file.
 fn circuit_global(package: &std::path::Path, name: &str) -> usize {
     let main = fs::read_to_string(package.join("src/main.nr")).unwrap();
     let declaration = format!("global {name}: u32 = ");
@@ -65,7 +59,6 @@ fn circuit_global(package: &std::path::Path, name: &str) -> usize {
         .unwrap_or_else(|| panic!("{}: no global {name}", package.display()))
 }
 
-/// Big-endian, left-padded to `byte_len`.
 fn be_bytes(n: &BigUint, byte_len: usize) -> Vec<u8> {
     let bytes = n.to_bytes_be();
     [vec![0; byte_len - bytes.len()], bytes].concat()

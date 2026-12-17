@@ -1,14 +1,8 @@
-//! A mock card: the circuits' synthetic taps, whose signed dynamic data is
-//! re-signed with the fixture's test ICC key for whatever challenge the prover received.
-//! Its CA key's private key is public, so only a verifier that trusts the test CA table
-//! accepts it. Shared by the tests, the bench and the examples.
-
 use emv::{CaKey, CaTable, Card, Certificates, Challenge, MastercardDda, Received, Scheme, VISA_AMOUNT_AUTHORISED, VISA_CURRENCY_CODE, VisaFdda};
 use num_bigint::BigUint;
 use serde_json::Value;
 use sha1::{Digest, Sha1};
 
-/// `ZKEMV_CIRCUITS` overrides the build-time path, e.g. when the bench runs on another device.
 pub(crate) fn circuits() -> String {
     std::env::var("ZKEMV_CIRCUITS").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../circuits").to_owned())
 }
@@ -33,20 +27,15 @@ pub(crate) fn unhex(v: &Value) -> Vec<u8> {
     const_hex::decode(v.as_str().unwrap()).unwrap()
 }
 
-/// The synthetic taps' test CA key. Its private key is public, via the fixture
-/// generator's seed, so only tests may trust it.
 pub(crate) fn test_ca_table() -> CaTable {
     let path = format!("{}/fixtures/test-ca-keys.json", circuits());
     CaTable::from_json(&std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))).unwrap()
 }
 
-/// The CA key the scheme's synthetic tap names, and its card data, as if tapped with
-/// `challenge`.
 pub(crate) fn tap(challenge: &Challenge<Received>, scheme: Scheme) -> (CaKey, Card) {
     tap_fixture(challenge, package(scheme))
 }
 
-/// As [`tap`], for the synthetic tap `fixtures/<fixture>.json`.
 pub(crate) fn tap_fixture(challenge: &Challenge<Received>, fixture: &str) -> (CaKey, Card) {
     let circuits = circuits();
     let doc = read_json(&format!("{circuits}/fixtures/{fixture}.json"));
@@ -89,7 +78,6 @@ pub(crate) fn tap_fixture(challenge: &Challenge<Received>, fixture: &str) -> (Ca
     (ca, card)
 }
 
-/// Book 3 10.3's static data to authenticate, for records shorter than 256 bytes.
 fn static_data(doc: &Value, tag_list: &[u8], aip: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     for entry in doc["afl"].as_array().unwrap() {
@@ -123,8 +111,6 @@ fn static_data(doc: &Value, tag_list: &[u8], aip: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Re-signs a Book 2 table 17 SDAD for other terminal data: keeps its recovered header and
-/// dynamic data, replaces its SHA-1.
 fn resign(icc_key: &Value, sdad: &[u8], terminal_data: &[u8]) -> Vec<u8> {
     let n = BigUint::from_bytes_be(&unhex(&icc_key["modulus"]));
     let d = BigUint::from_bytes_be(&unhex(&icc_key["privateExponent"]));

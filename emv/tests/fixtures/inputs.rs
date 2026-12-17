@@ -1,5 +1,3 @@
-//! A circuit's inputs from its synthetic tap, as the circuit's test vectors.
-
 use emv::{BinTable, PAN_PREFIX_DIGIT_COUNT, Scheme};
 use num_bigint::BigUint;
 use serde_json::Value as Json;
@@ -10,14 +8,10 @@ use crate::{
     synthetic::{Kind, SyntheticTap},
 };
 
-/// Pinned, so the generated files don't change every month.
 const TODAY_YYMM: u32 = 2609;
-/// Any field element; the emv crate derives real ones.
 const SCOPE: u32 = 0x5_C09E;
-/// The circuits' `DISCLOSE_BIT_LEN`: one bit per BIN attribute.
 const DISCLOSE_BIT_LEN: u32 = 4;
 const DISCLOSE_ALL: u32 = (1 << DISCLOSE_BIT_LEN) - 1;
-/// The circuits' `LIMB_BIT_LEN`.
 const LIMB_BIT_LEN: usize = 120;
 
 const CRATE_TYPES: [&str; 1] = ["Card"];
@@ -32,14 +26,12 @@ enum Value {
     Struct(&'static str, Vec<(&'static str, Value)>),
 }
 
-/// `main`'s parameters, and the ICC modulus the tap certifies, for the circuit tests.
 pub(crate) struct Inputs {
     params: Vec<(&'static str, Value)>,
     icc_modulus: Vec<u8>,
 }
 
 impl Inputs {
-    /// `static_data_capacity` is the circuit's `STATIC_DATA_MAX_BYTE_LEN`.
     pub(crate) fn new(kind: &Kind, synthetic: &SyntheticTap, ca_modulus: &[u8], bin_table: &str, static_data_capacity: usize) -> Self {
         let tap: Json = serde_json::from_str(&synthetic.json).unwrap();
         let bins: Json = serde_json::from_str(bin_table).unwrap();
@@ -136,7 +128,6 @@ impl Inputs {
         }
     }
 
-    /// A global per parameter, named after it. `nargo fmt` lays it out.
     pub(crate) fn to_noir(&self) -> String {
         let mut types = Vec::new();
         for (_, value) in &self.params {
@@ -190,7 +181,6 @@ impl Value {
     }
 }
 
-/// 120-bit little-endian limbs.
 fn limbs(modulus: &[u8]) -> Vec<BigUint> {
     let n = BigUint::from_bytes_be(modulus);
     let mask = (BigUint::from(1_u8) << LIMB_BIT_LEN) - 1_u8;
@@ -199,7 +189,6 @@ fn limbs(modulus: &[u8]) -> Vec<BigUint> {
         .collect()
 }
 
-/// A TLV value; empty if the tap has no such tag.
 fn tag(tap: &Json, name: &str) -> Vec<u8> {
     tap["elements"]
         .as_array()

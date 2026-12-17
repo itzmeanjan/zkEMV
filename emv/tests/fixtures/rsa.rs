@@ -1,5 +1,3 @@
-//! RSA with public exponent 3, signing ISO/IEC 9796-2 scheme 1 blocks as EMV Book 2 does.
-
 use num_bigint::BigUint;
 use sha1::{Digest, Sha1};
 
@@ -10,7 +8,6 @@ use crate::{
 };
 
 const PRIME_COUNT: usize = 2;
-/// Set in each prime, so the product of two is exactly twice as long.
 const PRIME_TOP_BITS: u8 = 0b11;
 const PRIME_TOP_BIT_COUNT: usize = 2;
 const SMALL_PRIMES: [u8; 12] = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37];
@@ -52,8 +49,6 @@ impl RsaKey {
         be_bytes(&self.d, self.byte_len)
     }
 
-    /// `6A || body || SHA-1(body || hashed_tail) || BC` as one RSA block: scheme 1 recovers the
-    /// whole message, so there is no separate padding.
     pub(crate) fn sign(&self, body: &[u8], hashed_tail: &[u8]) -> Vec<u8> {
         let digest = Sha1::new().chain_update(body).chain_update(hashed_tail).finalize();
         let block = [&[RECOVERED_DATA_HEADER], body, &digest, &[RECOVERED_DATA_TRAILER]].concat();
@@ -65,7 +60,6 @@ impl RsaKey {
     }
 }
 
-/// `p mod 3 = 2`, so 3 is invertible modulo `p - 1`.
 fn prime(bit_len: usize, rng: &mut Rng) -> BigUint {
     let top = BigUint::from(PRIME_TOP_BITS) << (bit_len - PRIME_TOP_BIT_COUNT);
     loop {
@@ -76,7 +70,6 @@ fn prime(bit_len: usize, rng: &mut Rng) -> BigUint {
     }
 }
 
-/// Miller-Rabin with witnesses in `2..=n - 2`, after trial division.
 fn is_probable_prime(n: &BigUint, rng: &mut Rng) -> bool {
     for small in SMALL_PRIMES {
         if n % small == BigUint::ZERO {

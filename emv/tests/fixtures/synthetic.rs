@@ -1,6 +1,3 @@
-//! Synthetic taps, one per card kind, with the structure of the real captures: key widths, tags
-//! and data layout as measured, under a test CA key and with a fake PAN.
-
 use std::iter;
 
 use emv::{Attributes, BinTable, CardType, PAN_PREFIX_DIGIT_COUNT, Range, Scheme, VISA_AMOUNT_AUTHORISED, VISA_CURRENCY_CODE};
@@ -22,7 +19,6 @@ use crate::{
 };
 
 const SEED: u64 = 2609;
-/// Unused by any real key under these RIDs in the repository's CA key table.
 const CA_INDEX: u8 = 0xEE;
 const CA_PUBKEY_BIT_LEN: usize = Scheme::VisaFdda.ca_pubkey_bit_len();
 const CERT_EXPIRY_MMYY: [u8; 2] = [0x12, 0x49];
@@ -32,39 +28,31 @@ const BER_ONE_LENGTH_BYTE: u8 = BER_LONG_LENGTH_FLAG | 1;
 
 const ATC_BYTE_LEN: usize = 2;
 const ICC_DYNAMIC_NUMBER_BYTE_LEN: usize = 8;
-/// Card Authentication Related Data `9F69`: fDDA version, the card's random number, CTQ.
 const FDDA_VERSION: u8 = 0x01;
 const CARD_RANDOM_BYTE_LEN: usize = 4;
 const CTQ_BYTE_LEN: usize = 2;
 const MC_STATIC_DATA_BYTE_LEN: usize = 131;
 const VISA_STATIC_DATA_BYTE_LEN: usize = 22;
 
-/// The ODA record's template `70` value, from the PAN and AIP.
 type StaticRecord = fn(&[u8], &[u8], &mut Rng) -> Vec<u8>;
 
-/// The record that the AFL marks for offline data authentication.
 struct OdaRecord {
     sfi: u8,
     number: u8,
     value: StaticRecord,
 }
 
-/// As measured on real taps.
 pub(crate) struct Kind {
     pub(crate) scheme: Scheme,
     pub(crate) package: &'static str,
-    /// `fixtures/<name>.json`.
     pub(crate) name: &'static str,
-    /// `<package>/src/tests/<vectors>.nr`.
     pub(crate) vectors: &'static str,
     aid: &'static str,
-    /// Without the check digit. MII 9: not a payment card, so no real PAN can collide.
     pan: &'static str,
     sdad_format: u8,
     sdad_source: &'static str,
     aip: [u8; 2],
     oda_record: Option<OdaRecord>,
-    /// Of the PAN's 6-digit BIN. Countries are ISO 3166's user-assigned codes.
     bin: BinAttributes,
 }
 
@@ -75,7 +63,6 @@ struct BinAttributes {
     commercial: bool,
 }
 
-/// New kinds go last: one generator feeds them all, in order.
 pub(crate) const KINDS: [Kind; 3] = [
     Kind {
         scheme: Scheme::VisaFdda,
@@ -117,8 +104,6 @@ pub(crate) const KINDS: [Kind; 3] = [
             commercial: true,
         },
     },
-    // How the other Visa corpus cards differ: the ICC certificate also signs an ODA record and
-    // the AIP, and the SDAD has Book 2's format 05.
     Kind {
         scheme: Scheme::VisaFdda,
         package: "visa/fdda",
@@ -144,14 +129,12 @@ pub(crate) const KINDS: [Kind; 3] = [
 ];
 
 pub(crate) struct Fixtures {
-    /// A tap per [`KINDS`] entry.
     pub(crate) taps: Vec<SyntheticTap>,
     pub(crate) ca_modulus: Vec<u8>,
     pub(crate) ca_table: String,
     pub(crate) bin_table: String,
 }
 
-/// A tap's JSON, and what its certificates certify.
 pub(crate) struct SyntheticTap {
     pub(crate) json: String,
     pub(crate) pan: String,
@@ -170,7 +153,6 @@ struct TapJson {
     terminal: Terminal,
     exchanges: Vec<Exchange>,
     elements: Vec<Element>,
-    /// Lets a test re-sign `9F4B` for a nonce of its choosing.
     test_icc_key: TestIccKey,
 }
 
@@ -260,8 +242,6 @@ struct CaKey {
     expires: Option<&'static str>,
 }
 
-/// `ca_keys` is the repository's CA key table, whose field descriptions the test table
-/// repeats.
 pub(crate) fn generate(ca_keys: &[u8]) -> Fixtures {
     let mut rng = Rng::seed_from_u64(SEED);
     let ca = RsaKey::generate(CA_PUBKEY_BIT_LEN, &mut rng);
@@ -341,7 +321,6 @@ fn tap(kind: &Kind, ca: &RsaKey, rng: &mut Rng) -> SyntheticTap {
     let (cert9f46, rem9f48) = certificate(&issuer, FMT_ICC_CERT, &pan_padded, &icc.modulus(), &serial, &static_data);
     assert!(rem9f48.is_empty(), "no kind in the corpus has an ICC remainder (9F48)");
 
-    // TTQ and country code are placeholders; no circuit reads them.
     let terminal = Terminal {
         ttq: [0x36, 0x00, 0x40, 0x00],
         country_code: [0x08, 0x40],
@@ -367,7 +346,6 @@ fn tap(kind: &Kind, ca: &RsaKey, rng: &mut Rng) -> SyntheticTap {
             let atc = random_bytes(rng, ATC_BYTE_LEN);
             let card_auth = [&[FDDA_VERSION][..], &random_bytes(rng, CARD_RANDOM_BYTE_LEN), &[0; CTQ_BYTE_LEN]].concat();
             let terminal_data = [&terminal.nonce[..], &terminal.amount_authorised, &terminal.currency_code, &card_auth].concat();
-            // PDOL as on the Visa corpus cards: 9F66 9F02 9F03 9F1A 95 5F2A 9A 9C 9F37.
             let pdol = const_hex::decode("9F66049F02069F03069F1A0295055F2A029A039C019F3704").unwrap();
             elements.extend([
                 element("9F38", &pdol, "SELECT AID"),
@@ -413,8 +391,6 @@ fn tap(kind: &Kind, ca: &RsaKey, rng: &mut Rng) -> SyntheticTap {
 }
 
 impl OdaRecord {
-    /// The AFL entry that marks the record, its READ RECORD, and the static data: its template
-    /// `70` value, then the AIP.
     fn read(&self, pan_bcd: &[u8], aip: &[u8], rng: &mut Rng) -> (AflEntry, Vec<Exchange>, Vec<u8>) {
         let record = (self.value)(pan_bcd, aip, rng);
         let afl = AflEntry {
@@ -434,7 +410,6 @@ impl OdaRecord {
     }
 }
 
-/// Book 2 tables 6 (issuer) and 14 (ICC): the certificate and the key's remainder.
 fn certificate(signer: &RsaKey, format: u8, owner_id: &[u8], modulus: &[u8], serial: &[u8], static_data: &[u8]) -> (Vec<u8>, Vec<u8>) {
     let head = [
         &[format][..],
@@ -454,29 +429,26 @@ fn certificate(signer: &RsaKey, format: u8, owner_id: &[u8], modulus: &[u8], ser
     (cert, remainder)
 }
 
-/// Book 2 table 17.
 fn sdad(icc: &RsaKey, format: u8, dynamic: &[u8], terminal_data: &[u8]) -> Vec<u8> {
     let mut body = [&[format, HASH_ALG_SHA1, byte_len(dynamic)][..], dynamic].concat();
     body.resize(icc.byte_len() - ENVELOPE_BYTE_LEN, PAD_BYTE);
     icc.sign(&body, terminal_data)
 }
 
-/// The ODA record, in the tag order and lengths of the Mastercard corpus card. Values are
-/// synthetic; the circuit hashes this record but never parses it.
 fn mc_static_record(pan_bcd: &[u8], aip: &[u8], rng: &mut Rng) -> Vec<u8> {
     let fields: Vec<(&[u8], Vec<u8>)> = vec![
-        (&[0x5F, 0x25], vec![0x26, 0x01, 0x01]), // effective date YYMMDD
-        (&[0x5F, 0x24], vec![0x49, 0x12, 0x31]), // expiry date YYMMDD
+        (&[0x5F, 0x25], vec![0x26, 0x01, 0x01]),
+        (&[0x5F, 0x24], vec![0x49, 0x12, 0x31]),
         (&[0x5A], pan_bcd.to_vec()),
-        (&[0x5F, 0x34], vec![0x01]),           // PAN sequence number
-        (&[0x9F, 0x07], vec![0xFF, 0x00]),     // application usage control
-        (&[0x8C], random_bytes(rng, 33)),      // CDOL1
-        (&[0x8D], random_bytes(rng, 12)),      // CDOL2
-        (&[0x8E], random_bytes(rng, 14)),      // CVM list
-        (&[0x9F, 0x0D], random_bytes(rng, 5)), // IAC default
-        (&[0x9F, 0x0E], random_bytes(rng, 5)), // IAC denial
-        (&[0x9F, 0x0F], random_bytes(rng, 5)), // IAC online
-        (&[0x5F, 0x28], vec![0x09, 0x99]),     // issuer country (unassigned)
+        (&[0x5F, 0x34], vec![0x01]),
+        (&[0x9F, 0x07], vec![0xFF, 0x00]),
+        (&[0x8C], random_bytes(rng, 33)),
+        (&[0x8D], random_bytes(rng, 12)),
+        (&[0x8E], random_bytes(rng, 14)),
+        (&[0x9F, 0x0D], random_bytes(rng, 5)),
+        (&[0x9F, 0x0E], random_bytes(rng, 5)),
+        (&[0x9F, 0x0F], random_bytes(rng, 5)),
+        (&[0x5F, 0x28], vec![0x09, 0x99]),
         (&[0x9F, 0x4A], AIP_TAG_LIST.to_vec()),
     ];
     let value: Vec<u8> = fields.iter().flat_map(|(tag, value)| tlv(tag, value)).collect();
@@ -484,11 +456,9 @@ fn mc_static_record(pan_bcd: &[u8], aip: &[u8], rng: &mut Rng) -> Vec<u8> {
     value
 }
 
-/// The ODA record, in the tag order and lengths of the Visa corpus card with static data. On it,
-/// the PAN and expiry date are signed.
 fn visa_static_record(pan_bcd: &[u8], aip: &[u8], _: &mut Rng) -> Vec<u8> {
     let fields: Vec<(&[u8], Vec<u8>)> = vec![
-        (&[0x5F, 0x24], vec![0x49, 0x12, 0x31]), // expiry date YYMMDD
+        (&[0x5F, 0x24], vec![0x49, 0x12, 0x31]),
         (&[0x5A], pan_bcd.to_vec()),
         (&[0x9F, 0x4A], AIP_TAG_LIST.to_vec()),
     ];
@@ -497,7 +467,6 @@ fn visa_static_record(pan_bcd: &[u8], aip: &[u8], _: &mut Rng) -> Vec<u8> {
     value
 }
 
-/// Each kind's BIN as a range, in a table whose brands are sorted.
 fn bin_table() -> String {
     let span = u64::from(DECIMAL_BASE).pow(u32::try_from(PAN_PREFIX_DIGIT_COUNT - BIN_DIGIT_COUNT).unwrap());
     let mut ranges: Vec<(u64, &Kind)> = KINDS.iter().map(|k| (k.pan[..BIN_DIGIT_COUNT].parse::<u64>().unwrap() * span, k)).collect();
@@ -545,7 +514,6 @@ fn luhn(digits: &str) -> String {
     format!("{digits}{check}")
 }
 
-/// `digits` in BCD, padded with `F` nibbles to `byte_len`.
 fn padded_bcd(digits: &str, byte_len: usize) -> Vec<u8> {
     let nibbles: String = digits.chars().chain(iter::repeat(NIBBLE_PAD)).take(byte_len * NIBBLES_PER_BYTE).collect();
     const_hex::decode(nibbles).unwrap()

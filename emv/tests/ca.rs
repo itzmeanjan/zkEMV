@@ -13,13 +13,11 @@ fn now() -> Challenge<Issued> {
     challenge(2026, 9)
 }
 
-/// The repository's table: 182 keys from third-party lists.
 fn data_table() -> CaTable {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../resources/data/certificate-authority-public-keys.json");
     CaTable::from_json(&std::fs::read(path).unwrap()).unwrap()
 }
 
-/// A key entry of the table format, with its checksum.
 fn key(rid: [u8; 5], index: u8, exponent: &[u8], modulus: &[u8], expires: Option<&str>) -> Value {
     let checksum = Sha1::new()
         .chain_update(rid)
@@ -45,8 +43,6 @@ fn modulus(first: u8) -> Vec<u8> {
     [vec![first], vec![0x5A; 247]].concat()
 }
 
-/// Every key in the table is trusted, test keys too: Visa `94` and Mastercard `EF` fit the
-/// circuits. Visa `08` is 1408 bits, too narrow.
 #[test]
 fn lookup_trusts_every_key_of_the_circuits_width() {
     let data = data_table();
@@ -63,7 +59,6 @@ fn lookup_trusts_every_key_of_the_circuits_width() {
     assert!(matches!(err, Error::CaKey(_)), "{err}");
 }
 
-/// A trusted key of the circuits' width and exponent 3, under American Express's RID.
 #[test]
 fn rid_must_be_a_schemes() {
     let amex = [0xA0, 0x00, 0x00, 0x00, 0x25];
@@ -73,7 +68,6 @@ fn rid_must_be_a_schemes() {
     assert!(matches!(err, Error::CaKey(_)), "{err}");
 }
 
-/// Mastercard `06` is listed at 1984 and 2048 bits; `F5` is 1984 bits with exponent 65537.
 #[test]
 fn lookup_takes_only_the_circuits_width_and_exponent_3() {
     let data = data_table();
@@ -82,7 +76,6 @@ fn lookup_takes_only_the_circuits_width_and_exponent_3() {
     let err = data.lookup(&now(), MASTERCARD, 0xF5).unwrap_err();
     assert!(matches!(err, Error::CaKey(_)), "{err}");
 
-    // 248 bytes, but fewer than 1984 bits.
     for short in [modulus(0x7F), vec![0; 248]] {
         let table = table(&[key(VISA, 0x01, &[3], &short, None)]).unwrap();
         let err = table.lookup(&now(), VISA, 0x01).unwrap_err();
@@ -92,7 +85,6 @@ fn lookup_takes_only_the_circuits_width_and_exponent_3() {
 
 #[test]
 fn keys_are_valid_through_their_expiry_month() {
-    // Both expire 2028-12-31 in the repository's CA key table.
     let data = data_table();
     for (scheme, index) in [(Scheme::VisaFdda, 0x09), (Scheme::MastercardDda, 0x06)] {
         data.lookup(&challenge(2028, 12), scheme.rid(), index).unwrap();
@@ -133,7 +125,6 @@ fn malformed_tables_are_errors() {
         json!({ "keys": [with("expires", json!("2028-12"))] }).to_string().into_bytes(),
         json!({ "keys": [with("expires", json!("28-12-31"))] }).to_string().into_bytes(),
         json!({ "keys": [with("expires", json!(2028))] }).to_string().into_bytes(),
-        // Two 1984-bit keys under one RID and index: a lookup would be ambiguous.
         json!({ "keys": [good.clone(), key(VISA, 0x01, &[3], &modulus(0x81), None)] })
             .to_string()
             .into_bytes(),
@@ -144,6 +135,5 @@ fn malformed_tables_are_errors() {
         assert!(matches!(err, Error::CaTable(_)), "{}: {err}", String::from_utf8_lossy(&json));
     }
 
-    // The same RID and index at another width, as Mastercard `06`, is fine.
     table(&[good, key(VISA, 0x01, &[3], &[0x80; 256], None)]).unwrap();
 }

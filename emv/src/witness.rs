@@ -13,7 +13,6 @@ use crate::{
     layout::{ICC_PUBKEY_REMAINDER_MAX_BYTE_LEN, ISSUER_PUBKEY_REMAINDER_MAX_BYTE_LEN},
 };
 
-/// The circuits' `LIMB_BIT_LEN`.
 const LIMB_BIT_LEN: usize = 120;
 const LIMB_BASE: u128 = 1 << LIMB_BIT_LEN;
 
@@ -82,8 +81,6 @@ fn certificates(abi: &Abi, scheme: Scheme, c: &Certificates) -> Result<InputValu
     ]))
 }
 
-/// In the order ProveKit binds them into a proof: `main`'s public parameters, flattened in the
-/// ABI's field order.
 pub(crate) fn public_inputs(abi: &Abi, map: &InputMap) -> Result<Vec<FieldElement>> {
     let mut out = Vec::new();
     for p in abi.parameters.iter().filter(|p| p.is_public()) {
@@ -93,8 +90,6 @@ pub(crate) fn public_inputs(abi: &Abi, map: &InputMap) -> Result<Vec<FieldElemen
     Ok(out)
 }
 
-/// The circuit's `card.certificates.static_data_to_authenticate` bounded vector: `data`, zero-padded, and its
-/// length.
 fn static_data(abi: &Abi, data: &[u8]) -> Result<InputValue> {
     let capacity = static_data_capacity(abi)?;
     let len = u128::try_from(data.len())
@@ -110,7 +105,6 @@ fn zero_padded(data: &[u8], len: usize) -> Vec<u8> {
     padded
 }
 
-/// The storage length of the circuit's `card.certificates.static_data_to_authenticate` bounded vector.
 fn static_data_capacity(abi: &Abi) -> Result<usize> {
     let card = abi.parameters.iter().find(|p| p.name == "card").map(|p| &p.typ);
     match card
@@ -153,7 +147,6 @@ fn flatten(value: &InputValue, typ: &AbiType, out: &mut Vec<FieldElement>) -> Op
     Some(())
 }
 
-/// 120-bit little-endian limbs.
 fn limbs(n: &BigUint, bits: usize) -> Result<Vec<u128>> {
     let too_wide = |_| Error::Card("modulus is wider than the circuit's");
     let base = BigUint::from(LIMB_BASE);

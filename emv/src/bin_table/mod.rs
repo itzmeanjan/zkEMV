@@ -17,20 +17,17 @@ use tree::{TREE_DEPTH, Tree, root_of};
 /// PAN digits a range bound has.
 pub const PAN_PREFIX_DIGIT_COUNT: usize = 12;
 const MAX_PAN_PREFIX: u64 = pow10(PAN_PREFIX_DIGIT_COUNT) - 1;
-/// ISO 3166-1 numeric.
 const COUNTRY_CODE_DIGIT_COUNT: usize = 3;
 const MAX_COUNTRY_CODE: u64 = pow10(COUNTRY_CODE_DIGIT_COUNT) - 1;
 const CARD_TYPE_COUNT: u64 = 3;
 const SLOT_COUNT: usize = 1 << TREE_DEPTH;
 
-/// Leaf field widths, as in the circuits.
 const PAN_PREFIX_BIT_LEN: u32 = u64::BITS - MAX_PAN_PREFIX.leading_zeros();
 const COUNTRY_CODE_BIT_LEN: u32 = u64::BITS - MAX_COUNTRY_CODE.leading_zeros();
 const CARD_TYPE_BIT_LEN: u32 = u64::BITS - CARD_TYPE_COUNT.leading_zeros();
 const BRAND_CODE_BIT_LEN: u32 = u8::BITS;
 const COMMERCIAL_FLAG_BIT_LEN: u32 = 1;
 const LEAF_VERSION: u64 = 1;
-/// Brand codes are the index plus 1, so 0 is unused.
 const MAX_BRAND_COUNT: usize = (1 << BRAND_CODE_BIT_LEN) - 1;
 
 const fn pow10(n: usize) -> u64 {
@@ -131,7 +128,6 @@ impl BinRoot {
     }
 }
 
-/// A range's leaf fields and Merkle path: the circuit's `BinMembership`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Membership {
     pub(crate) low: u64,
@@ -145,7 +141,6 @@ pub(crate) struct Membership {
 }
 
 impl Membership {
-    /// For a proof that discloses nothing.
     pub(crate) fn empty() -> Self {
         Self {
             low: 0,
@@ -282,7 +277,6 @@ impl BinTable {
         self.set(slot, None)
     }
 
-    /// Ranges are disjoint, so only the last one starting at or before `range.high` can overlap.
     fn check(&self, range: &Range, replacing: Option<usize>) -> Result<()> {
         validate(range)?;
         let overlaps = self
@@ -298,7 +292,6 @@ impl BinTable {
         Ok(())
     }
 
-    /// `range` is checked.
     fn set(&mut self, slot: usize, range: Option<Range>) -> Result<Change> {
         let new_leaf = match &range {
             Some(r) => {
@@ -336,7 +329,6 @@ impl BinTable {
         Ok(change)
     }
 
-    /// Appends a new brand.
     fn brand_code(&mut self, brand: &str) -> Result<u64> {
         let index = match self.brands.iter().position(|b| b == brand) {
             Some(i) => i,
@@ -364,7 +356,6 @@ fn validate(range: &Range) -> Result<()> {
     Ok(())
 }
 
-/// Layout in [`BinTable`]'s docs. Each input must fit its width.
 fn leaf(range: &Range, brand: u64) -> Fr {
     let a = &range.attributes;
     [
@@ -401,14 +392,12 @@ mod tests {
         }
     }
 
-    /// The layout's bits: 2^101 + 2^100 + 7·2^92 + 3·2^90 + 999·2^80 + (10^12 - 1)·2^40 + 1.
     #[test]
     fn leaf_layout() {
         let expected: u128 = 0x30_7FE7_E8D4_A50F_FF00_0000_0001;
         assert_eq!(leaf(&range(), 7), Fr::from(expected));
     }
 
-    /// The circuits' BIN table test gives the same root.
     #[test]
     fn root_known_answer() {
         let mut leaves = vec![Fr::zero(); 5];

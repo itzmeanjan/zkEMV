@@ -5,7 +5,6 @@ use crate::{
     layout::{DECIMAL_BASE, MAX_DECIMAL_DIGIT, NIBBLE_BIT_LEN, NIBBLE_MASK, NIBBLES_PER_BYTE, RSA_EXPONENT},
 };
 
-/// The circuits' layout of recovered certificates, Book 2 tables 6 and 14.
 const RECOVERED_DATA_HEADER: u8 = 0x6A;
 const FMT_ISSUER_CERT: u8 = 0x02;
 const FMT_ICC_CERT: u8 = 0x04;
@@ -34,8 +33,6 @@ const ISSUER_KEY_OFFSET: usize = ISSUER_EXPONENT_BYTE_LEN_OFFSET + LENGTH_FIELD_
 const ICC_PAN_OFFSET: usize = FIELDS_OFFSET;
 const PAN_PREFIX_BYTE_LEN: usize = PAN_PREFIX_DIGIT_COUNT / NIBBLES_PER_BYTE;
 
-/// The first `PAN_PREFIX_DIGIT_COUNT` PAN digits of the ICC certificate, recovered as the circuit does. Unchecked:
-/// a wrong value only makes the proof fail.
 pub(crate) fn prefix(card: &Card, ca_modulus: &[u8]) -> Result<u64> {
     let certificates = card.certificates();
     let (issuer_cert, remainder, icc_cert) = (
@@ -71,7 +68,6 @@ pub(crate) fn prefix(card: &Card, ca_modulus: &[u8]) -> Result<u64> {
     Ok(prefix)
 }
 
-/// `sig^3 mod n` as `n`'s length in bytes, if it has the header and `format`.
 fn recover(sig: &[u8], modulus: &[u8], format: u8) -> Option<Vec<u8>> {
     let n = BigUint::from_bytes_be(modulus);
     if n.bits() == 0 {
