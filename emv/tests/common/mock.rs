@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use emv::{CaKey, CaTable, Card, Challenge, DataObject, Received, Scheme, VISA_AMOUNT_AUTHORISED, VISA_CURRENCY_CODE};
 use num_bigint::BigUint;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 
 const RSA_EXPONENT: u8 = 3;
@@ -43,9 +43,25 @@ pub(crate) fn decode_hex(value: &Value) -> Vec<u8> {
     const_hex::decode(value.as_str().unwrap()).unwrap()
 }
 
+fn test_ca_keys() -> Vec<Value> {
+    let table = read_json(&format!("{}/fixtures/test-ca-keys.json", circuits_directory()));
+    table["keys"].as_array().unwrap().clone()
+}
+
+pub(crate) fn test_ca_key_json(scheme: Scheme) -> Value {
+    test_ca_keys().into_iter().find(|key| decode_hex(&key["rid"]) == scheme.rid()).unwrap()
+}
+
+pub(crate) fn ca_table_of(keys: &[Value]) -> CaTable {
+    CaTable::from_json(json!({ "keys": keys }).to_string().as_bytes()).unwrap()
+}
+
 pub(crate) fn test_ca_table() -> CaTable {
-    let path = format!("{}/fixtures/test-ca-keys.json", circuits_directory());
-    CaTable::from_json(&std::fs::read(&path).unwrap_or_else(|error| panic!("{path}: {error}"))).unwrap()
+    ca_table_of(&test_ca_keys())
+}
+
+pub(crate) fn trusted_ca_table(scheme: Scheme) -> CaTable {
+    ca_table_of(&[test_ca_key_json(scheme)])
 }
 
 pub(crate) struct MockTap {
