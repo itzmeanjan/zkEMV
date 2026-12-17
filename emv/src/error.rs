@@ -38,8 +38,11 @@ pub enum Error {
     #[error("the RID is of no supported scheme")]
     UnsupportedRid,
 
-    #[error("the CA key table has no key of the circuit's width and exponent 3 for this RID and index")]
+    #[error("the CA key table has no key of the circuit's width and exponent 3 for this RID and index, or for this proof")]
     UntrustedCaKey,
+
+    #[error("the CA key table has more than one key with the proof's CA modulus")]
+    AmbiguousCaKey,
 
     #[error("the CA key expired before the challenge's month")]
     ExpiredCaKey,

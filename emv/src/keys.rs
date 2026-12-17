@@ -6,7 +6,7 @@ use std::{
 use anyhow::{Context, ensure};
 use noirc_artifacts::program::ProgramArtifact;
 use provekit_common::{
-    NoirProof, NoirProofScheme, Prover, Verifier,
+    FieldElement, NoirProof, NoirProofScheme, Prover, Verifier,
     file::{deserialize, serialize},
 };
 use provekit_prover::Prove;
@@ -104,7 +104,7 @@ impl VerifyingKey {
         ca_key.check_not_expired(challenge.current_month())?;
 
         let expected_parameters = PublicInputs::new(&self.verifier.abi, &challenge, ca_key).to_fields()?;
-        let proof_public_inputs = &proof.0.public_inputs.0;
+        let proof_public_inputs = proof.unverified_public_inputs();
         let (proof_parameters, proof_outputs) = proof_public_inputs
             .split_at_checked(expected_parameters.len())
             .ok_or(Error::PublicInputsMismatch)?;
@@ -156,6 +156,10 @@ impl Proof {
                 deserialize(bytes)
             })
             .map(Self)
+    }
+
+    pub(crate) fn unverified_public_inputs(&self) -> &[FieldElement] {
+        &self.0.public_inputs.0
     }
 }
 

@@ -4,7 +4,7 @@ use serde_json::Value;
 use sha1::{Digest, Sha1};
 
 use crate::{
-    Error, Result, Scheme, YearMonth,
+    Error, Proof, Result, Scheme, YearMonth,
     layout::{BYTE_TOP_BIT, RID_BYTE_LEN, RSA_EXPONENT},
     scheme::CA_PUBKEY_BYTE_LEN,
 };
@@ -39,18 +39,27 @@ impl CaTable {
     }
 
     pub fn lookup(&self, rid: [u8; RID_BYTE_LEN], ca_pubkey_index: u8) -> Result<CaKey> {
-        let scheme = Scheme::from_rid(rid).ok_or(Error::UnsupportedRid)?;
+        if Scheme::from_rid(rid).is_none() {
+            return Err(Error::UnsupportedRid);
+        }
         self.entries
             .iter()
-            .filter(|entry| entry.rid == rid && entry.ca_pubkey_index == ca_pubkey_index && entry.exponent == [RSA_EXPONENT])
-            .find_map(|entry| {
-                Some(CaKey {
-                    scheme,
-                    modulus: CaModulus::from_be_bytes(&entry.modulus)?,
-                    expiry_month: entry.expiry_month,
-                })
-            })
+            .filter(|entry| entry.rid == rid && entry.ca_pubkey_index == ca_pubkey_index)
+            .find_map(CaTableEntry::to_ca_key)
             .ok_or(Error::UntrustedCaKey)
+    }
+
+    pub fn lookup_by_proof(&self, proof: &Proof) -> Result<CaKey> {
+        let mut matching_keys = self
+            .entries
+            .iter()
+            .filter_map(CaTableEntry::to_ca_key)
+            .filter(|ca_key| proof.unverified_public_inputs().starts_with(&ca_key.modulus_limbs()));
+        let ca_key = matching_keys.next().ok_or(Error::UntrustedCaKey)?;
+        match matching_keys.next() {
+            None => Ok(ca_key),
+            Some(_) => Err(Error::AmbiguousCaKey),
+        }
     }
 }
 
@@ -99,6 +108,17 @@ impl CaTableEntry {
             exponent,
             modulus,
             expiry_month,
+        })
+    }
+
+    fn to_ca_key(&self) -> Option<CaKey> {
+        if self.exponent != [RSA_EXPONENT] {
+            return None;
+        }
+        Some(CaKey {
+            scheme: Scheme::from_rid(self.rid)?,
+            modulus: CaModulus::from_be_bytes(&self.modulus)?,
+            expiry_month: self.expiry_month,
         })
     }
 }

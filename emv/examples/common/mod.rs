@@ -6,7 +6,6 @@ use mock::MockTap;
 use time::OffsetDateTime;
 
 pub(crate) const ORIGIN: &str = "verifier.example";
-const TEST_CA_KEY_INDEX: u8 = 0xEE;
 
 pub(crate) struct Phone {
     proving_key: ProvingKey,
@@ -19,8 +18,6 @@ pub(crate) struct Verifier {
 
 pub(crate) struct Response {
     proof: Vec<u8>,
-    rid: [u8; 5],
-    ca_key_index: u8,
 }
 
 pub(crate) fn prepare(scheme: Scheme) -> emv::Result<(Phone, Verifier)> {
@@ -29,7 +26,7 @@ pub(crate) fn prepare(scheme: Scheme) -> emv::Result<(Phone, Verifier)> {
         Phone { proving_key },
         Verifier {
             verifying_key,
-            trusted_ca_keys: mock::test_ca_table(),
+            trusted_ca_keys: mock::trusted_ca_table(scheme),
         },
     ))
 }
@@ -37,21 +34,17 @@ pub(crate) fn prepare(scheme: Scheme) -> emv::Result<(Phone, Verifier)> {
 impl Phone {
     pub(crate) fn respond(&self, challenge: &[u8], authenticated_origin: &str) -> emv::Result<Response> {
         let challenge = Challenge::from_bytes(challenge, authenticated_origin)?;
-        let scheme = self.proving_key.scheme();
-        let tap = MockTap::of_scheme(&challenge, scheme);
+        let tap = MockTap::of_scheme(&challenge, self.proving_key.scheme());
         let proof = self.proving_key.prove(&challenge, &tap.ca_key, &tap.card()?, Some(&bin_table()?))?;
-        Ok(Response {
-            proof: proof.to_bytes()?,
-            rid: scheme.rid(),
-            ca_key_index: TEST_CA_KEY_INDEX,
-        })
+        Ok(Response { proof: proof.to_bytes()? })
     }
 }
 
 impl Verifier {
     pub(crate) fn check(&self, challenge: Challenge<Issued>, response: &Response) -> emv::Result<Verified> {
-        let ca_key = self.trusted_ca_keys.lookup(response.rid, response.ca_key_index)?;
-        self.verifying_key.verify(challenge, &ca_key, &Proof::from_bytes(&response.proof)?)
+        let proof = Proof::from_bytes(&response.proof)?;
+        let ca_key = self.trusted_ca_keys.lookup_by_proof(&proof)?;
+        self.verifying_key.verify(challenge, &ca_key, &proof)
     }
 }
 

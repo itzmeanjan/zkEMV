@@ -220,6 +220,12 @@ impl ModulusLimbs {
     }
 }
 
+impl CaKey {
+    pub(crate) fn modulus_limbs(&self) -> Vec<FieldElement> {
+        ModulusLimbs::from_be_bytes(self.modulus()).0.into_iter().map(FieldElement::from).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{CA_PUBKEY_BYTE_LEN, LIMB_BYTE_LEN, ModulusLimbs};
