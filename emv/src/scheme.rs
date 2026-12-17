@@ -5,29 +5,25 @@ use crate::{
     layout::{BITS_PER_BYTE, ICC_PUBKEY_REMAINDER_MAX_BYTE_LEN, ISSUER_PUBKEY_REMAINDER_MAX_BYTE_LEN, RID_BYTE_LEN},
 };
 
-/// The circuits' `CA_PUBKEY_BIT_LEN` and each one's `ISSUER_PUBKEY_BIT_LEN` and `ICC_PUBKEY_BIT_LEN`.
 const CA_PUBKEY_BIT_LEN: usize = 1984;
+pub(crate) const CA_PUBKEY_BYTE_LEN: usize = CA_PUBKEY_BIT_LEN / BITS_PER_BYTE;
 const VISA_ISSUER_PUBKEY_BIT_LEN: usize = 1408;
 const VISA_ICC_PUBKEY_BIT_LEN: usize = 1024;
 const MASTERCARD_ISSUER_PUBKEY_BIT_LEN: usize = 1920;
 const MASTERCARD_ICC_PUBKEY_BIT_LEN: usize = 1152;
 
-/// Every circuit's `main` parameters, in order.
-const PARAMETERS: [&str; 4] = ["trust_anchors", "challenge", CARD_PARAMETER, "bin_membership"];
+const MAIN_PARAMETERS: [&str; 4] = ["trust_anchors", "challenge", CARD_PARAMETER, "bin_membership"];
 const CARD_PARAMETER: &str = "card";
 
-/// One of this repository's Noir circuit packages. Each scheme has its own key pair and fixed key widths.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scheme {
-    /// Visa, fDDA. The GPO response signs the nonce, [`VISA_AMOUNT_AUTHORISED`](crate::VISA_AMOUNT_AUTHORISED),
-    /// [`VISA_CURRENCY_CODE`](crate::VISA_CURRENCY_CODE) and `9F69`.
     VisaFdda,
-    /// Mastercard, DDA. The INTERNAL AUTHENTICATE response signs the nonce.
     MastercardDda,
 }
 
 impl Scheme {
-    /// Registered Application Provider Identifier: the first bytes of the scheme's AIDs.
+    pub const ALL: [Self; 2] = [Self::VisaFdda, Self::MastercardDda];
+
     #[must_use]
     pub const fn rid(self) -> [u8; RID_BYTE_LEN] {
         match self {
@@ -36,52 +32,44 @@ impl Scheme {
         }
     }
 
-    /// The scheme whose RID this is.
-    #[must_use]
-    pub fn from_rid(rid: [u8; RID_BYTE_LEN]) -> Option<Self> {
-        [Self::VisaFdda, Self::MastercardDda].into_iter().find(|s| s.rid() == rid)
+    pub(crate) fn from_rid(rid: [u8; RID_BYTE_LEN]) -> Option<Self> {
+        Self::ALL.into_iter().find(|scheme| scheme.rid() == rid)
     }
 
-    /// CA modulus length in bits.
-    #[must_use]
-    pub const fn ca_pubkey_bit_len(self) -> usize {
-        CA_PUBKEY_BIT_LEN
+    pub(crate) fn check_matches_data(self, data_scheme: Self) -> Result<()> {
+        if self == data_scheme {
+            Ok(())
+        } else {
+            Err(Error::SchemeMismatch { key_scheme: self, data_scheme })
+        }
     }
 
-    /// Issuer modulus length in bits. Cards with another length can't be proved.
-    #[must_use]
-    pub const fn issuer_pubkey_bit_len(self) -> usize {
+    const fn issuer_pubkey_bit_len(self) -> usize {
         match self {
             Self::VisaFdda => VISA_ISSUER_PUBKEY_BIT_LEN,
             Self::MastercardDda => MASTERCARD_ISSUER_PUBKEY_BIT_LEN,
         }
     }
 
-    /// ICC modulus length in bits. Cards with another length can't be proved.
-    #[must_use]
-    pub const fn icc_pubkey_bit_len(self) -> usize {
+    const fn icc_pubkey_bit_len(self) -> usize {
         match self {
             Self::VisaFdda => VISA_ICC_PUBKEY_BIT_LEN,
             Self::MastercardDda => MASTERCARD_ICC_PUBKEY_BIT_LEN,
         }
     }
 
-    pub(crate) const fn ca_pubkey_byte_len(self) -> usize {
-        self.ca_pubkey_bit_len() / BITS_PER_BYTE
-    }
-
     pub(crate) const fn issuer_pubkey_byte_len(self) -> usize {
         self.issuer_pubkey_bit_len() / BITS_PER_BYTE
     }
 
-    const fn icc_pubkey_byte_len(self) -> usize {
+    pub(crate) const fn icc_pubkey_byte_len(self) -> usize {
         self.icc_pubkey_bit_len() / BITS_PER_BYTE
     }
 
     pub(crate) const fn issuer_pubkey_remainder_byte_len(self) -> usize {
         self.issuer_pubkey_byte_len()
             .saturating_add(ISSUER_PUBKEY_REMAINDER_MAX_BYTE_LEN)
-            .saturating_sub(self.ca_pubkey_byte_len())
+            .saturating_sub(CA_PUBKEY_BYTE_LEN)
     }
 
     pub(crate) const fn icc_pubkey_remainder_byte_len(self) -> usize {
@@ -90,30 +78,29 @@ impl Scheme {
             .saturating_sub(self.issuer_pubkey_byte_len())
     }
 
-    /// The fields of `main`'s `card` parameter, in order: the only part of the ABI that
-    /// differs between the schemes.
-    const fn card_fields(self) -> &'static [&'static str] {
+    const fn card_parameter_fields(self) -> &'static [&'static str] {
         match self {
             Self::VisaFdda => &["certificates", "signed_dynamic_app_data", "card_auth_related_data"],
             Self::MastercardDda => &["certificates", "signed_dynamic_app_data"],
         }
     }
 
-    pub(crate) fn from_abi(abi: &Abi) -> Result<Self> {
-        let names = abi.parameter_names();
-        let card_fields: Vec<&str> = abi
-            .parameters
-            .iter()
-            .find(|p| p.name == CARD_PARAMETER)
-            .and_then(|p| match &p.typ {
-                AbiType::Struct { fields, .. } => Some(fields.iter().map(|(name, _)| name.as_str()).collect()),
-                AbiType::Field | AbiType::Array { .. } | AbiType::Integer { .. } | AbiType::Boolean | AbiType::Tuple { .. } | AbiType::String { .. } => None,
-            })
-            .unwrap_or_default();
-        let parameters_match = names.iter().map(|n| n.as_str()).eq(PARAMETERS.iter().copied());
-        [Self::VisaFdda, Self::MastercardDda]
+    pub(crate) fn from_circuit_abi(abi: &Abi) -> Result<Self> {
+        Self::ALL
             .into_iter()
-            .find(|s| parameters_match && card_fields.iter().copied().eq(s.card_fields().iter().copied()))
-            .ok_or_else(|| Error::UnknownCircuit(names.into_iter().cloned().collect()))
+            .find(|scheme| scheme.matches_circuit_abi(abi))
+            .ok_or_else(|| Error::UnknownCircuit(abi.parameter_names().into_iter().cloned().collect()))
+    }
+
+    fn matches_circuit_abi(self, abi: &Abi) -> bool {
+        let card_parameter = abi.parameters.iter().find(|parameter| parameter.name == CARD_PARAMETER);
+        let Some(AbiType::Struct { fields, .. }) = card_parameter.map(|parameter| &parameter.typ) else {
+            return false;
+        };
+
+        let parameter_names = abi.parameters.iter().map(|parameter| parameter.name.as_str());
+        let card_field_names = fields.iter().map(|(name, _)| name.as_str());
+
+        parameter_names.eq(MAIN_PARAMETERS) && card_field_names.eq(self.card_parameter_fields().iter().copied())
     }
 }

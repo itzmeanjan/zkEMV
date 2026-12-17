@@ -1,40 +1,32 @@
-//! Use case 3, card attributes from a BIN table: a free trial for consumer cards that aren't
-//! prepaid. The verifier asks only for the card type and whether the card is commercial; it
-//! learns neither the country, nor the brand, nor the BIN.
-//!
-//! `cargo run --release --example bin_attributes`, after compiling the circuits with
-//! `nargo compile --workspace`.
-
 mod common;
 
-use common::{ORIGIN, bins, check, phone, setup, today};
-use emv::{CardType, Challenge, Disclosure, Scheme, Verified};
+use common::{ORIGIN, bin_table, current_month, prepare};
+use emv::{CardType, Challenge, RequestedAttributes, Scheme};
 
 fn main() -> emv::Result<()> {
-    // The verifier pins the root of a table it trusts; the phone holds the table itself.
-    let root = bins()?.root();
-    println!("BIN table root 0x{}", const_hex::encode(root.to_bytes()));
+    let root = bin_table()?.root();
+    println!("BIN table root 0x{}", const_hex::encode(root.to_be_bytes()));
 
-    for scheme in [Scheme::VisaFdda, Scheme::MastercardDda] {
-        let (pk, vk, table) = setup(scheme)?;
-        let challenge = Challenge::issue(ORIGIN, today()?)?.disclose(root, Disclosure::CARD_TYPE | Disclosure::COMMERCIAL);
+    for scheme in Scheme::ALL {
+        let (phone, verifier) = prepare(scheme)?;
+        let challenge = Challenge::issue(ORIGIN, current_month()?)?.request_attributes(root, RequestedAttributes::CARD_TYPE | RequestedAttributes::COMMERCIAL);
 
-        let response = phone(&pk, &challenge.to_bytes(), ORIGIN)?;
-        let Verified { bin, .. } = check(&vk, &table, challenge, &response)?;
-        assert_eq!((bin.country, bin.brand), (None, None));
+        let response = phone.respond(&challenge.to_bytes(), ORIGIN)?;
+        let disclosed = verifier.check(challenge, &response)?.disclosed_attributes;
+        assert_eq!((disclosed.numeric_country_code, disclosed.brand_code), (None, None));
 
-        let outcome = match (bin.card_type, bin.commercial) {
+        let outcome = match (disclosed.card_type, disclosed.commercial) {
             (Some(CardType::Prepaid), _) => "❗ refused: prepaid",
             (_, Some(true)) => "❗ refused: commercial",
             _ => "✅ trial granted",
         };
-        let card_type = match bin.card_type {
+        let card_type = match disclosed.card_type {
             Some(CardType::Credit) => "credit",
             Some(CardType::Debit) => "debit",
             Some(CardType::Prepaid) => "prepaid",
             None => "unknown",
         };
-        let holder = if bin.commercial == Some(true) { "commercial" } else { "consumer" };
+        let holder = if disclosed.commercial == Some(true) { "commercial" } else { "consumer" };
         println!("{scheme:?}: {card_type}, {holder} card, country and brand undisclosed. {outcome}");
     }
 

@@ -1,70 +1,48 @@
 use std::{marker::PhantomData, num::NonZeroU8};
 
-use ark_bn254::Fr;
-
 use crate::{
-    BinRoot, Disclosure, Error, Nullifier, Result,
+    BinRoot, Error, Nullifier, RequestedAttributes, Result,
     layout::{AMOUNT_AUTHORISED_BYTE_LEN, CURRENCY_CODE_BYTE_LEN, NONCE_BYTE_LEN},
-    nullifier,
+    nullifier::{IccModulus, Scope},
 };
 
-/// EMV's two-digit years.
 const FIRST_YEAR: u16 = 2000;
-const MAX_YY: u8 = 99;
+const LAST_TWO_DIGIT_YEAR: u8 = 99;
 const MONTHS: std::ops::RangeInclusive<u8> = 1..=12;
-/// YYMM: the year above two decimal digits.
-const YY_SCALE: u16 = 100;
-
-/// Amount, Authorised `9F02` that a Visa fDDA tap sends in the PDOL and the card signs:
-/// zero, as no money moves. The `visa_fdda` circuit fixes it.
-pub const VISA_AMOUNT_AUTHORISED: [u8; AMOUNT_AUTHORISED_BYTE_LEN] = [0; AMOUNT_AUTHORISED_BYTE_LEN];
-/// Transaction Currency Code `5F2A` that a Visa fDDA tap sends in the PDOL and the card
-/// signs: zero, which is no ISO 4217 code. The `visa_fdda` circuit fixes it.
-pub const VISA_CURRENCY_CODE: [u8; CURRENCY_CODE_BYTE_LEN] = [0; CURRENCY_CODE_BYTE_LEN];
+const YYMM_YEAR_MULTIPLIER: u16 = 100;
 
 const NO_CONTEXT: u8 = 0;
+const NO_REQUESTED_ATTRIBUTES: u8 = RequestedAttributes::NONE.bits();
 
-/// A month of the years 2000 to 2099, the range of EMV's two-digit years. A certificate
-/// is valid until the end of its expiry month.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub const VISA_AMOUNT_AUTHORISED: [u8; AMOUNT_AUTHORISED_BYTE_LEN] = [0; AMOUNT_AUTHORISED_BYTE_LEN];
+pub const VISA_CURRENCY_CODE: [u8; CURRENCY_CODE_BYTE_LEN] = [0; CURRENCY_CODE_BYTE_LEN];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd)]
 pub struct YearMonth {
-    /// Years since 2000.
-    yy: u8,
+    two_digit_year: u8,
     month: u8,
 }
 
 impl YearMonth {
-    /// # Errors
-    ///
-    /// [`Error::YearMonth`]: `year` is not in 2000..=2099 or `month` is not in 1..=12.
     pub fn new(year: u16, month: u8) -> Result<Self> {
-        let yy = year.checked_sub(FIRST_YEAR).and_then(|yy| u8::try_from(yy).ok()).filter(|&yy| yy <= MAX_YY);
-        match yy {
-            Some(yy) if MONTHS.contains(&month) => Ok(Self { yy, month }),
-            _ => Err(Error::YearMonth { year, month }),
+        let two_digit_year = year
+            .checked_sub(FIRST_YEAR)
+            .and_then(|years| u8::try_from(years).ok())
+            .filter(|&two_digit_year| two_digit_year <= LAST_TWO_DIGIT_YEAR);
+        match two_digit_year {
+            Some(two_digit_year) if MONTHS.contains(&month) => Ok(Self { two_digit_year, month }),
+            _ => Err(Error::InvalidYearMonth { year, month }),
         }
     }
 
-    /// The year, e.g. `2026`.
-    #[must_use]
-    pub fn year(self) -> u16 {
-        FIRST_YEAR.saturating_add(self.yy.into())
-    }
-
-    /// The month, 1 to 12.
-    #[must_use]
-    pub fn month(self) -> u8 {
-        self.month
-    }
-
-    /// The circuit's `today_yymm`, e.g. `2609`.
     pub(crate) fn yymm(self) -> u16 {
-        u16::from(self.yy).saturating_mul(YY_SCALE).saturating_add(self.month.into())
+        u16::from(self.two_digit_year)
+            .saturating_mul(YYMM_YEAR_MULTIPLIER)
+            .saturating_add(self.month.into())
     }
 }
 
-/// One nullifier per card per context of this verifier, e.g. a poll's name: 1 to 255 bytes.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Context {
     text: String,
     byte_len: NonZeroU8,
@@ -74,7 +52,7 @@ impl TryFrom<&str> for Context {
     type Error = Error;
 
     fn try_from(text: &str) -> Result<Self> {
-        let byte_len = u8::try_from(text.len()).ok().and_then(NonZeroU8::new).ok_or(Error::Context)?;
+        let byte_len = u8::try_from(text.len()).ok().and_then(NonZeroU8::new).ok_or(Error::InvalidContextLength)?;
         Ok(Self {
             text: text.to_owned(),
             byte_len,
@@ -88,255 +66,183 @@ impl AsRef<str> for Context {
     }
 }
 
-/// [`Challenge`] state: issued by the verifier, which keeps it.
-///
-/// Not `Clone`, and [`VerifyingKey::verify`](crate::VerifyingKey::verify) consumes the
-/// challenge, so an issued challenge verifies at most one proof.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
+struct Nonce([u8; NONCE_BYTE_LEN]);
+
+impl Nonce {
+    fn random() -> Result<Self> {
+        let mut bytes = [0; NONCE_BYTE_LEN];
+        getrandom::fill(&mut bytes).map_err(|source| Error::RandomNumberGenerator(Box::new(source)))?;
+        Ok(Self(bytes))
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct AttributeRequest {
+    bin_root: BinRoot,
+    attributes: RequestedAttributes,
+}
+
+#[derive(Debug)]
 pub enum Issued {}
 
-/// [`Challenge`] state: received by the prover, from [`Challenge::from_bytes`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum Received {}
 
-/// What the verifier asks for: a card signature over a random nonce, certificates valid in
-/// the current month, a nullifier for its origin and optional [`Context`], and optionally
-/// attributes of the card's range in a BIN table. Any [`Scheme`](crate::Scheme) can answer
-/// it; the card's RID decides which.
-///
-/// The verifier creates a [`Challenge<Issued>`], keeps it in memory, and sends
-/// [`Challenge::to_bytes`]. The prover reads that as a [`Challenge<Received>`], which can
-/// prove but not verify. The nonce comes from the OS random number generator and can't be
-/// chosen.
-///
-/// An issued challenge verifies once:
-///
-/// ```compile_fail,E0382
-/// # use emv::{CaKey, Challenge, Issued, Proof, VerifyingKey};
-/// fn verify_twice(vk: &VerifyingKey, c: Challenge<Issued>, ca: &CaKey, proof: &Proof) {
-///     let _ = vk.verify(c, ca, proof);
-///     let _ = vk.verify(c, ca, proof);
-/// }
-/// ```
-///
-/// ```compile_fail,E0599
-/// # use emv::{Challenge, Issued};
-/// fn copy(c: &Challenge<Issued>) -> Challenge<Issued> {
-///     c.clone()
-/// }
-/// ```
-///
-/// A received challenge can't verify:
-///
-/// ```compile_fail,E0308
-/// # use emv::{CaKey, Challenge, Proof, Received, VerifyingKey};
-/// fn verify_received(vk: &VerifyingKey, c: Challenge<Received>, ca: &CaKey, proof: &Proof) {
-///     let _ = vk.verify(c, ca, proof);
-/// }
-/// ```
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Challenge<S> {
-    fields: Fields,
-    state: PhantomData<S>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Fields {
-    pub(crate) nonce: [u8; NONCE_BYTE_LEN],
-    pub(crate) today: YearMonth,
-    pub(crate) origin: String,
-    pub(crate) context: Option<Context>,
-    /// `Some` exactly when an attribute is asked for.
-    pub(crate) bin: Option<(BinRoot, Disclosure)>,
-}
-
-impl Fields {
-    pub(crate) fn scope(&self) -> Fr {
-        nullifier::scope(&self.origin, self.context.as_ref().map(|context| context.text.as_bytes()))
-    }
+#[derive(Debug)]
+pub struct Challenge<State> {
+    nonce: Nonce,
+    current_month: YearMonth,
+    origin: String,
+    context: Option<Context>,
+    attribute_request: Option<AttributeRequest>,
+    state: PhantomData<State>,
 }
 
 impl Challenge<Issued> {
-    /// Issues a challenge, which a card of any [`Scheme`](crate::Scheme) can answer.
-    ///
-    /// `origin` names the verifier, e.g. `example.com`, the same name the prover
-    /// authenticates it by.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Rng`]: the OS random number generator failed.
-    pub fn issue(origin: &str, today: YearMonth) -> Result<Self> {
-        Ok(Self::new(Fields {
-            nonce: random()?,
-            today,
+    pub fn issue(origin: &str, current_month: YearMonth) -> Result<Self> {
+        Ok(Self {
+            nonce: Nonce::random()?,
+            current_month,
             origin: origin.to_owned(),
             context: None,
-            bin: None,
-        }))
+            attribute_request: None,
+            state: PhantomData,
+        })
     }
 
-    /// Asks for the card's nullifier in `context` of this verifier, not in the whole origin.
     #[must_use]
     pub fn with_context(mut self, context: Context) -> Self {
-        self.fields.context = Some(context);
+        self.context = Some(context);
         self
     }
 
-    /// Asks for `disclosure`'s attributes of the card's range in the BIN table with `root`.
-    /// [`Disclosure::NONE`] asks for none.
     #[must_use]
-    pub fn disclose(mut self, root: BinRoot, disclosure: Disclosure) -> Self {
-        self.fields.bin = (!disclosure.is_empty()).then_some((root, disclosure));
+    pub fn request_attributes(mut self, bin_root: BinRoot, attributes: RequestedAttributes) -> Self {
+        self.attribute_request = Some(AttributeRequest { bin_root, attributes });
         self
     }
 
-    /// Encodes the challenge for the prover.
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
-        let Fields {
-            nonce,
-            today,
-            ref context,
-            bin,
-            ..
-        } = self.fields;
-        let mut out = nonce.to_vec();
-        out.extend([today.yy, today.month]);
-        match context {
+        let mut bytes = self.nonce.0.to_vec();
+        bytes.extend([self.current_month.two_digit_year, self.current_month.month]);
+        match &self.context {
             Some(context) => {
-                out.push(context.byte_len.get());
-                out.extend(context.text.as_bytes());
+                bytes.push(context.byte_len.get());
+                bytes.extend(context.text.as_bytes());
             }
-            None => out.push(NO_CONTEXT),
+            None => bytes.push(NO_CONTEXT),
         }
-        match bin {
-            Some((root, disclosure)) => {
-                out.push(disclosure.bits());
-                out.extend(root.to_bytes());
+        match self.attribute_request {
+            Some(AttributeRequest { bin_root, attributes }) => {
+                bytes.push(attributes.bits());
+                bytes.extend(bin_root.to_be_bytes());
             }
-            None => out.push(Disclosure::NONE.bits()),
+            None => bytes.push(NO_REQUESTED_ATTRIBUTES),
         }
-        out
+        bytes
     }
 
-    pub(crate) fn into_fields(self) -> Fields {
-        self.fields
+    pub(crate) fn into_requested_attributes(self) -> Option<RequestedAttributes> {
+        self.requested_attributes()
     }
 }
 
 impl Challenge<Received> {
-    /// Decodes the output of [`Challenge::to_bytes`] from the verifier at `origin`.
-    ///
-    /// Pass the origin the prover authenticated the verifier by, e.g. the TLS server name,
-    /// never one the verifier sent: the scope, and so the nullifier, derives from it.
-    ///
-    /// # Errors
-    ///
-    /// - [`Error::Challenge`]: unknown disclosure, the wrong length for it, a context that is
-    ///   not UTF-8, or a BIN root that is not a field element.
-    /// - [`Error::YearMonth`]: the month is invalid.
-    pub fn from_bytes(bytes: &[u8], origin: &str) -> Result<Self> {
-        let mut rest = bytes;
+    pub fn from_bytes(bytes: &[u8], authenticated_origin: &str) -> Result<Self> {
+        let mut reader = ChallengeReader { unread: bytes };
 
-        let nonce = take(&mut rest)?;
-        let [yy, month] = take(&mut rest)?;
+        let nonce = Nonce(reader.read_array()?);
+        let [two_digit_year, month] = reader.read_array()?;
+        let current_month = YearMonth::new(FIRST_YEAR.saturating_add(two_digit_year.into()), month)?;
 
-        let today = YearMonth::new(FIRST_YEAR.saturating_add(yy.into()), month)?;
-        let [context_byte_len] = take(&mut rest)?;
-        let context = match context_byte_len {
-            NO_CONTEXT => None,
-            byte_len => {
-                let text = take_slice(&mut rest, byte_len.into())?;
-                let text = std::str::from_utf8(text).map_err(|_| Error::Challenge("context is not UTF-8"))?;
+        let context = match reader.read_array()? {
+            [NO_CONTEXT] => None,
+            [byte_len] => {
+                let text = std::str::from_utf8(reader.read_slice(byte_len)?).map_err(|_| Error::MalformedChallenge("context is not UTF-8"))?;
                 Some(Context::try_from(text)?)
             }
         };
-        let [bits] = take(&mut rest)?;
-        let disclosure = Disclosure::from_bits(bits).ok_or(Error::Challenge("unknown disclosure"))?;
-        let bin = if disclosure.is_empty() {
-            None
-        } else {
-            let root = BinRoot::from_bytes(take(&mut rest)?).ok_or(Error::Challenge("BIN root is not a field element"))?;
-            Some((root, disclosure))
+
+        let attribute_request = match reader.read_array()? {
+            [NO_REQUESTED_ATTRIBUTES] => None,
+            [bits] => Some(AttributeRequest {
+                attributes: RequestedAttributes::from_bits(bits).ok_or(Error::MalformedChallenge("unknown requested attributes"))?,
+                bin_root: BinRoot::from_be_bytes(reader.read_array()?).ok_or(Error::MalformedChallenge("BIN root is not a field element"))?,
+            }),
         };
+        reader.finish()?;
 
-        if !rest.is_empty() {
-            return Err(Error::Challenge("trailing bytes"));
-        }
-
-        Ok(Self::new(Fields {
+        Ok(Self {
             nonce,
-            today,
-            origin: origin.to_owned(),
+            current_month,
+            origin: authenticated_origin.to_owned(),
             context,
-            bin,
-        }))
+            attribute_request,
+            state: PhantomData,
+        })
     }
 }
 
-impl<S> Challenge<S> {
-    fn new(fields: Fields) -> Self {
-        Self { fields, state: PhantomData }
-    }
-
-    /// Nonce `9F37` for the tap.
+impl<State> Challenge<State> {
     #[must_use]
     pub fn nonce(&self) -> [u8; NONCE_BYTE_LEN] {
-        self.fields.nonce
+        self.nonce.0
     }
 
-    /// The month at which both certificates must be unexpired.
     #[must_use]
-    pub fn today(&self) -> YearMonth {
-        self.fields.today
+    pub fn current_month(&self) -> YearMonth {
+        self.current_month
     }
 
-    /// The context the verifier asks for the nullifier in; `None` for the whole origin.
     #[must_use]
     pub fn context(&self) -> Option<&Context> {
-        self.fields.context.as_ref()
+        self.context.as_ref()
     }
 
-    /// The BIN table attributes the verifier asks for.
     #[must_use]
-    pub fn disclosure(&self) -> Disclosure {
-        self.fields.bin.map_or(Disclosure::NONE, |(_, d)| d)
+    pub fn requested_attributes(&self) -> Option<RequestedAttributes> {
+        self.attribute_request.map(|request| request.attributes)
     }
 
-    /// The root of the BIN table the prover must use; `None` when no attribute is asked for.
     #[must_use]
     pub fn bin_root(&self) -> Option<BinRoot> {
-        self.fields.bin.map(|(root, _)| root)
+        self.attribute_request.map(|request| request.bin_root)
     }
 
-    /// The nullifier a card whose ICC public key has `icc_modulus` gives for this challenge.
-    /// Anyone who has read the card's ICC certificate can compute it.
-    ///
-    /// `None` for a modulus longer than the circuit's 186 bytes.
     #[must_use]
-    pub fn nullifier_of(&self, icc_modulus: &[u8]) -> Option<Nullifier> {
-        nullifier::nullifier(icc_modulus, self.fields.scope()).map(Nullifier::from_field)
+    pub fn nullifier_of(&self, icc_modulus_be_bytes: &[u8]) -> Option<Nullifier> {
+        IccModulus::from_be_bytes(icc_modulus_be_bytes).map(|icc_modulus| Nullifier::derive(icc_modulus, self.scope()))
     }
 
-    pub(crate) fn fields(&self) -> &Fields {
-        &self.fields
+    pub(crate) fn scope(&self) -> Scope {
+        Scope::new(&self.origin, self.context.as_ref())
     }
 }
 
-fn random<const N: usize>() -> Result<[u8; N]> {
-    let mut out = [0; N];
-    getrandom::fill(&mut out).map_err(|e| Error::Rng(Box::new(e)))?;
-    Ok(out)
+struct ChallengeReader<'a> {
+    unread: &'a [u8],
 }
 
-fn take<const N: usize>(rest: &mut &[u8]) -> Result<[u8; N]> {
-    let (head, tail) = rest.split_first_chunk::<N>().ok_or(Error::Challenge("truncated"))?;
-    *rest = tail;
-    Ok(*head)
-}
+impl<'a> ChallengeReader<'a> {
+    fn read_array<const BYTE_LEN: usize>(&mut self) -> Result<[u8; BYTE_LEN]> {
+        let (head, tail) = self.unread.split_first_chunk().ok_or(Error::MalformedChallenge("truncated"))?;
+        self.unread = tail;
+        Ok(*head)
+    }
 
-fn take_slice<'a>(rest: &mut &'a [u8], byte_len: usize) -> Result<&'a [u8]> {
-    let (head, tail) = rest.split_at_checked(byte_len).ok_or(Error::Challenge("truncated"))?;
-    *rest = tail;
-    Ok(head)
+    fn read_slice(&mut self, byte_len: u8) -> Result<&'a [u8]> {
+        let (head, tail) = self.unread.split_at_checked(byte_len.into()).ok_or(Error::MalformedChallenge("truncated"))?;
+        self.unread = tail;
+        Ok(head)
+    }
+
+    fn finish(self) -> Result<()> {
+        if self.unread.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::MalformedChallenge("trailing bytes"))
+        }
+    }
 }

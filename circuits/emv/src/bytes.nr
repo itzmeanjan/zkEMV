@@ -17,6 +17,7 @@ pub fn pow2(n: u32) -> Field {
     for _ in 0..n {
         x *= 2;
     }
+
     x
 }
 
@@ -25,19 +26,21 @@ pub fn pow10(n: u32) -> u64 {
     for _ in 0..n {
         x *= DECIMAL_BASE as u64;
     }
+
     x
 }
 
-/// Bits needed to write `x`.
 pub fn bit_length(x: u64) -> u32 {
     let mut bits = 0;
     let mut rest = x;
+
     for _ in 0..U64_BIT_LEN {
         if rest != 0 {
             bits += 1;
             rest >>= 1;
         }
     }
+
     bits
 }
 
@@ -46,6 +49,7 @@ pub fn be_bytes_to_field<let N: u32>(b: [u8; N]) -> Field {
     for i in 0..N {
         x = x * BYTE_BASE + b[i] as Field;
     }
+
     x
 }
 
@@ -55,20 +59,45 @@ pub fn nibbles(b: u8) -> (u8, u8) {
 
 pub fn concat<let A: u32, let B: u32>(a: [u8; A], b: [u8; B]) -> [u8; A + B] {
     let mut out = [0; A + B];
+
     for i in 0..A {
         out[i] = a[i];
     }
+
     for i in 0..B {
         out[A + i] = b[i];
     }
+
     out
 }
 
-/// `N` bytes of `bytes` from `at`.
 pub fn read<let N: u32, let L: u32>(bytes: [u8; L], at: u32) -> [u8; N] {
     let mut out = [0; N];
     for i in 0..N {
         out[i] = bytes[at + i];
     }
+
     out
+}
+
+pub fn decode_hex<let N: u32, let M: u32>(digits: str<N>) -> [u8; M] {
+    assert_eq(N, NIBBLES_PER_BYTE * M, "decode_hex: length mismatch");
+    let digits = digits.as_bytes();
+
+    let mut out = [0; M];
+    for i in 0..M {
+        out[i] = (hex_digit_value(digits[NIBBLES_PER_BYTE * i]) << NIBBLE_BIT_LEN)
+            | hex_digit_value(digits[NIBBLES_PER_BYTE * i + 1]);
+    }
+
+    out
+}
+
+fn hex_digit_value(digit: u8) -> u8 {
+    if (digit >= 0x30) & (digit <= 0x39) {
+        digit - 0x30
+    } else {
+        assert((digit >= 0x61) & (digit <= 0x66), "decode_hex: invalid digit");
+        digit - 0x61 + 10
+    }
 }

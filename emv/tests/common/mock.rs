@@ -1,141 +1,152 @@
-//! A mock card: the circuits' synthetic taps, whose signed dynamic data is
-//! re-signed with the fixture's test ICC key for whatever challenge the prover received.
-//! Its CA key's private key is public, so only a verifier that trusts the test CA table
-//! accepts it. Shared by the tests, the bench and the examples.
+use std::collections::HashMap;
 
-use emv::{CaKey, CaTable, Card, Certificates, Challenge, MastercardDda, Received, Scheme, VISA_AMOUNT_AUTHORISED, VISA_CURRENCY_CODE, VisaFdda};
+use emv::{CaKey, CaTable, Card, Challenge, DataObject, Received, Scheme, VISA_AMOUNT_AUTHORISED, VISA_CURRENCY_CODE};
 use num_bigint::BigUint;
 use serde_json::Value;
 use sha1::{Digest, Sha1};
 
-/// `ZKEMV_CIRCUITS` overrides the build-time path, e.g. when the bench runs on another device.
-pub(crate) fn circuits() -> String {
+const RSA_EXPONENT: u8 = 3;
+const RID_BYTE_LEN: usize = 5;
+const CA_PUBKEY_INDEX_TAG: [u8; 1] = [0x8F];
+
+const HEADER_BYTE_LEN: usize = 1;
+const HASH_BYTE_LEN: usize = 20;
+const TRAILER_BYTE_LEN: usize = 1;
+const HASH_AND_TRAILER_BYTE_LEN: usize = HASH_BYTE_LEN + TRAILER_BYTE_LEN;
+
+const RECORD_TEMPLATE_TAG: u8 = 0x70;
+const BER_LONG_LENGTH_FLAG: u8 = 0x80;
+const BER_ONE_LENGTH_BYTE: u8 = BER_LONG_LENGTH_FLAG | 1;
+const STATUS_WORD_BYTE_LEN: usize = 2;
+
+pub(crate) fn circuits_directory() -> String {
     std::env::var("ZKEMV_CIRCUITS").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../circuits").to_owned())
 }
 
-pub(crate) fn package(scheme: Scheme) -> &'static str {
+pub(crate) fn circuit_name(scheme: Scheme) -> &'static str {
     match scheme {
         Scheme::VisaFdda => "visa_fdda",
         Scheme::MastercardDda => "mastercard_dda",
     }
 }
 
-pub(crate) fn compiled(scheme: Scheme) -> Vec<u8> {
-    let path = format!("{}/target/{}.json", circuits(), package(scheme));
-    std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}; run `nargo compile --workspace` in circuits/"))
+pub(crate) fn compiled_circuit_json(scheme: Scheme) -> Vec<u8> {
+    let path = format!("{}/target/{}.json", circuits_directory(), circuit_name(scheme));
+    std::fs::read(&path).unwrap_or_else(|error| panic!("{path}: {error}; run `nargo compile --workspace` in circuits/"))
 }
 
 pub(crate) fn read_json(path: &str) -> Value {
-    serde_json::from_slice(&std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"))).unwrap()
+    serde_json::from_slice(&std::fs::read(path).unwrap_or_else(|error| panic!("{path}: {error}"))).unwrap()
 }
 
-pub(crate) fn unhex(v: &Value) -> Vec<u8> {
-    const_hex::decode(v.as_str().unwrap()).unwrap()
+pub(crate) fn decode_hex(value: &Value) -> Vec<u8> {
+    const_hex::decode(value.as_str().unwrap()).unwrap()
 }
 
-/// The synthetic taps' test CA key. Its private key is public, via the fixture
-/// generator's seed, so only tests may trust it.
 pub(crate) fn test_ca_table() -> CaTable {
-    let path = format!("{}/fixtures/test-ca-keys.json", circuits());
-    CaTable::from_json(&std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))).unwrap()
+    let path = format!("{}/fixtures/test-ca-keys.json", circuits_directory());
+    CaTable::from_json(&std::fs::read(&path).unwrap_or_else(|error| panic!("{path}: {error}"))).unwrap()
 }
 
-/// The CA key the scheme's synthetic tap names, and its card data, as if tapped with
-/// `challenge`.
-pub(crate) fn tap(challenge: &Challenge<Received>, scheme: Scheme) -> (CaKey, Card) {
-    tap_fixture(challenge, package(scheme))
+pub(crate) struct MockTap {
+    pub(crate) ca_key: CaKey,
+    pub(crate) signed_record_template_values: Vec<Vec<u8>>,
+    pub(crate) value_by_tag: HashMap<Vec<u8>, Vec<u8>>,
 }
 
-/// As [`tap`], for the synthetic tap `fixtures/<fixture>.json`.
-pub(crate) fn tap_fixture(challenge: &Challenge<Received>, fixture: &str) -> (CaKey, Card) {
-    let circuits = circuits();
-    let doc = read_json(&format!("{circuits}/fixtures/{fixture}.json"));
-    let optional_tag = |t: &str| -> Option<Vec<u8>> {
-        let el = doc["elements"].as_array().unwrap().iter().find(|e| e["tag"] == t);
-        el.map(|e| unhex(&e["value"]))
-    };
-    let tag = |t: &str| -> Vec<u8> { optional_tag(t).unwrap_or_else(|| panic!("no tag {t}")) };
-    let static_data = static_data(&doc, &optional_tag("9F4A").unwrap_or_default(), &tag("82"));
+impl MockTap {
+    pub(crate) fn of_scheme(challenge: &Challenge<Received>, scheme: Scheme) -> Self {
+        Self::of_fixture(challenge, circuit_name(scheme))
+    }
 
-    let rid = unhex(&doc["selectedAid"])[..5].try_into().unwrap();
-    let ca = test_ca_table().lookup(challenge, rid, tag("8F")[0]).unwrap();
-    let scheme = ca.scheme();
+    pub(crate) fn of_fixture(challenge: &Challenge<Received>, fixture: &str) -> Self {
+        Self::altered_before_signing(challenge, fixture, |_| {})
+    }
 
-    let terminal_data = match scheme {
-        Scheme::VisaFdda => [&challenge.nonce()[..], &VISA_AMOUNT_AUTHORISED, &VISA_CURRENCY_CODE, &tag("9F69")].concat(),
-        Scheme::MastercardDda => challenge.nonce().to_vec(),
-    };
-    let certificates = Certificates {
-        issuer_pubkey_cert: tag("90"),
-        issuer_pubkey_remainder: optional_tag("92").unwrap_or_default(),
-        issuer_pubkey_exponent: tag("9F32")[0],
-        icc_pubkey_cert: tag("9F46"),
-        icc_pubkey_remainder: optional_tag("9F48").unwrap_or_default(),
-        icc_pubkey_exponent: tag("9F47")[0],
-        static_data_to_authenticate: static_data,
-    };
-    let sdad = resign(&doc["testIccKey"], &tag("9F4B"), &terminal_data);
-    let card = match scheme {
-        Scheme::VisaFdda => Card::VisaFdda(VisaFdda {
-            certificates,
-            signed_dynamic_app_data: sdad,
-            card_auth_related_data: tag("9F69"),
-        }),
-        Scheme::MastercardDda => Card::MastercardDda(MastercardDda {
-            certificates,
-            signed_dynamic_app_data: sdad,
-        }),
-    };
-    (ca, card)
+    pub(crate) fn altered_before_signing(challenge: &Challenge<Received>, fixture: &str, alter: impl FnOnce(&mut HashMap<Vec<u8>, Vec<u8>>)) -> Self {
+        let tap_json = read_json(&format!("{}/fixtures/{fixture}.json", circuits_directory()));
+        let mut value_by_tag: HashMap<Vec<u8>, Vec<u8>> = tap_json["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|element| (decode_hex(&element["tag"]), decode_hex(&element["value"])))
+            .collect();
+        alter(&mut value_by_tag);
+
+        let rid = decode_hex(&tap_json["selectedAid"])[..RID_BYTE_LEN].try_into().unwrap();
+        let ca_key = test_ca_table().lookup(rid, value_by_tag[&CA_PUBKEY_INDEX_TAG[..]][0]).unwrap();
+
+        let terminal_data = match ca_key.scheme() {
+            Scheme::VisaFdda => [
+                &challenge.nonce()[..],
+                &VISA_AMOUNT_AUTHORISED,
+                &VISA_CURRENCY_CODE,
+                &value_by_tag[DataObject::CardAuthenticationRelatedData.tag()],
+            ]
+            .concat(),
+            Scheme::MastercardDda => challenge.nonce().to_vec(),
+        };
+        let signed_dynamic_app_data = value_by_tag.get_mut(DataObject::SignedDynamicApplicationData.tag()).unwrap();
+        *signed_dynamic_app_data = resign(&tap_json["testIccKey"], signed_dynamic_app_data, &terminal_data);
+
+        Self {
+            ca_key,
+            signed_record_template_values: signed_record_template_values(&tap_json),
+            value_by_tag,
+        }
+    }
+
+    pub(crate) fn card(&self) -> emv::Result<Card> {
+        Card::new(self.ca_key.scheme(), &self.signed_record_template_values, |object| {
+            self.value_by_tag.get(object.tag()).cloned()
+        })
+    }
 }
 
-/// Book 3 10.3's static data to authenticate, for records shorter than 256 bytes.
-fn static_data(doc: &Value, tag_list: &[u8], aip: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    for entry in doc["afl"].as_array().unwrap() {
-        let (sfi, first, count) = (
-            entry["sfi"].as_u64().unwrap(),
-            entry["first"].as_u64().unwrap(),
-            entry["odaRecords"].as_u64().unwrap(),
-        );
-        for rec in first..first + count {
-            let label = format!("sfi={sfi} rec={rec}");
-            let exchange = doc["exchanges"]
+fn signed_record_template_values(tap_json: &Value) -> Vec<Vec<u8>> {
+    let mut template_values = Vec::new();
+    for afl_entry in tap_json["afl"].as_array().unwrap() {
+        let sfi = afl_entry["sfi"].as_u64().unwrap();
+        let first_record_number = afl_entry["first"].as_u64().unwrap();
+        let signed_record_count = afl_entry["odaRecords"].as_u64().unwrap();
+        for record_number in first_record_number..first_record_number + signed_record_count {
+            let label = format!("sfi={sfi} rec={record_number}");
+            let exchange = tap_json["exchanges"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .find(|e| e["label"].as_str().unwrap().contains(&label))
+                .find(|exchange| exchange["label"].as_str().unwrap().contains(&label))
                 .unwrap();
-            let response = unhex(&exchange["response"]);
-            let record = &response[..response.len() - 2];
-            assert_eq!(record[0], 0x70);
-            let (len, at) = match record[1] {
-                0x81 => (usize::from(record[2]), 3),
-                len if len < 0x80 => (usize::from(len), 2),
+            let response = decode_hex(&exchange["response"]);
+            let record = &response[..response.len() - STATUS_WORD_BYTE_LEN];
+            assert_eq!(record[0], RECORD_TEMPLATE_TAG);
+            let (value_byte_len, value_offset) = match record[1] {
+                BER_ONE_LENGTH_BYTE => (usize::from(record[2]), 3),
+                byte_len if byte_len < BER_LONG_LENGTH_FLAG => (usize::from(byte_len), 2),
                 _ => unimplemented!("record length form"),
             };
-            out.extend(&record[at..at + len]);
+            template_values.push(record[value_offset..value_offset + value_byte_len].to_vec());
         }
     }
-    if tag_list == [0x82] {
-        out.extend(aip);
-    }
-    out
+    template_values
 }
 
-/// Re-signs a Book 2 table 17 SDAD for other terminal data: keeps its recovered header and
-/// dynamic data, replaces its SHA-1.
-fn resign(icc_key: &Value, sdad: &[u8], terminal_data: &[u8]) -> Vec<u8> {
-    let n = BigUint::from_bytes_be(&unhex(&icc_key["modulus"]));
-    let d = BigUint::from_bytes_be(&unhex(&icc_key["privateExponent"]));
-    let mut m = be_bytes(&BigUint::from_bytes_be(sdad).modpow(&BigUint::from(3u8), &n), sdad.len());
-    let hash_at = m.len() - 21;
-    let digest = Sha1::new().chain_update(&m[1..hash_at]).chain_update(terminal_data).finalize();
-    m[hash_at..hash_at + 20].copy_from_slice(&digest);
-    be_bytes(&BigUint::from_bytes_be(&m).modpow(&d, &n), sdad.len())
+fn resign(icc_key: &Value, signed_dynamic_app_data: &[u8], terminal_data: &[u8]) -> Vec<u8> {
+    let modulus = BigUint::from_bytes_be(&decode_hex(&icc_key["modulus"]));
+    let private_exponent = BigUint::from_bytes_be(&decode_hex(&icc_key["privateExponent"]));
+    let raise = |base: &[u8], exponent: &BigUint| padded_be_bytes(&BigUint::from_bytes_be(base).modpow(exponent, &modulus), signed_dynamic_app_data.len());
+
+    let mut block = raise(signed_dynamic_app_data, &BigUint::from(RSA_EXPONENT));
+    let hash_offset = block.len() - HASH_AND_TRAILER_BYTE_LEN;
+    let digest = Sha1::new()
+        .chain_update(&block[HEADER_BYTE_LEN..hash_offset])
+        .chain_update(terminal_data)
+        .finalize();
+    block[hash_offset..hash_offset + HASH_BYTE_LEN].copy_from_slice(&digest);
+    raise(&block, &private_exponent)
 }
 
-fn be_bytes(n: &BigUint, len: usize) -> Vec<u8> {
-    let bytes = n.to_bytes_be();
-    [vec![0; len - bytes.len()], bytes].concat()
+fn padded_be_bytes(number: &BigUint, byte_len: usize) -> Vec<u8> {
+    let bytes = number.to_bytes_be();
+    [vec![0; byte_len - bytes.len()], bytes].concat()
 }

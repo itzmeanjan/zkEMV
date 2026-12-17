@@ -1,56 +1,87 @@
 use std::collections::HashSet;
 
-use emv::{BinRoot, Challenge, Context, Disclosure, Error, Issued, Received, YearMonth};
+use emv::{BinRoot, CaKey, Challenge, Context, Error, Issued, Proof, RequestedAttributes, Result, Verified, VerifyingKey, YearMonth};
 
-const ORIGIN: &str = "verifier.example";
+#[path = "common/session.rs"]
+mod session;
+use session::{ORIGIN, issue, receive, receive_at};
 
-fn today() -> YearMonth {
-    YearMonth::new(2026, 9).unwrap()
+const OTHER_ORIGIN: &str = "other.example";
+
+const NONCE_BYTE_LEN: usize = 4;
+const YEAR_OFFSET: usize = NONCE_BYTE_LEN;
+const MONTH_OFFSET: usize = YEAR_OFFSET + 1;
+const CONTEXT_BYTE_LEN_OFFSET: usize = MONTH_OFFSET + 1;
+const ATTRIBUTES_OFFSET_WITHOUT_CONTEXT: usize = CONTEXT_BYTE_LEN_OFFSET + 1;
+const BIN_ROOT_BYTE_LEN: usize = 32;
+
+const COUNTRY_ATTRIBUTE_BIT: u8 = 1 << 0;
+const UNKNOWN_ATTRIBUTE_BIT: u8 = 1 << 4;
+const NON_UTF8_BYTE: u8 = 0xFF;
+
+fn issue_in_context(name: &str) -> Challenge<Issued> {
+    issue().with_context(Context::try_from(name).unwrap())
 }
 
-fn issue() -> Challenge<Issued> {
-    Challenge::issue(ORIGIN, today()).unwrap()
+fn bin_root(last_byte: u8) -> BinRoot {
+    let mut bytes = [0; BIN_ROOT_BYTE_LEN];
+    bytes[BIN_ROOT_BYTE_LEN - 1] = last_byte;
+    BinRoot::from_be_bytes(bytes).unwrap()
 }
 
-fn context(name: &str) -> Context {
-    Context::try_from(name).unwrap()
+fn with_byte(challenge: &[u8], offset: usize, value: u8) -> Vec<u8> {
+    let mut altered = challenge.to_vec();
+    altered[offset] = value;
+    altered
 }
 
-fn receive(challenge: &Challenge<Issued>, origin: &str) -> Challenge<Received> {
-    Challenge::from_bytes(&challenge.to_bytes(), origin).unwrap()
+fn malformation(challenge: &[u8]) -> &'static str {
+    match Challenge::from_bytes(challenge, ORIGIN) {
+        Err(Error::MalformedChallenge(reason)) => reason,
+        Err(other) => panic!("{challenge:02x?}: {other}"),
+        Ok(_) => panic!("{challenge:02x?}: accepted"),
+    }
 }
 
 #[test]
 fn year_month_accepts_2000_to_2099() {
     for (year, month) in [(2000, 1), (2026, 9), (2049, 12), (2099, 12)] {
-        let ym = YearMonth::new(year, month).unwrap();
-        assert_eq!((ym.year(), ym.month()), (year, month));
+        assert!(YearMonth::new(year, month).is_ok(), "{year}-{month}");
     }
+}
+
+#[test]
+fn year_months_order_chronologically() {
+    let months = [(2000, 1), (2025, 12), (2026, 1), (2026, 2), (2099, 12)].map(|(year, month)| YearMonth::new(year, month).unwrap());
+    assert!(months.is_sorted_by(|earlier, later| earlier < later));
 }
 
 #[test]
 fn year_month_rejects_other_years_and_months() {
     let invalid = [(1999, 12), (2100, 1), (2255, 1), (0, 1), (u16::MAX, 1), (2026, 0), (2026, 13), (2026, u8::MAX)];
-    for (year, month) in invalid {
-        let err = YearMonth::new(year, month).unwrap_err();
-        assert!(matches!(err, Error::YearMonth { year: y, month: m } if (y, m) == (year, month)), "{err}");
+    for (invalid_year, invalid_month) in invalid {
+        let error = YearMonth::new(invalid_year, invalid_month).unwrap_err();
+        assert!(
+            matches!(error, Error::InvalidYearMonth { year, month } if (year, month) == (invalid_year, invalid_month)),
+            "{error}"
+        );
     }
 }
 
 #[test]
 fn challenge_round_trips() {
     let issued = issue();
-    let received = receive(&issued, ORIGIN);
+    let received = receive(&issued);
     assert_eq!(received.nonce(), issued.nonce());
-    assert_eq!(received.today(), today());
+    assert_eq!(received.current_month(), issued.current_month());
 }
 
 #[test]
 fn context_round_trips() {
     let longest = "x".repeat(255);
-    assert_eq!(receive(&issue(), ORIGIN).context(), None);
+    assert_eq!(receive(&issue()).context(), None);
     for name in ["poll-2026-10", "é", longest.as_str()] {
-        let received = receive(&issue().with_context(context(name)), ORIGIN);
+        let received = receive(&issue_in_context(name));
         assert_eq!(received.context().map(AsRef::as_ref), Some(name));
     }
 }
@@ -58,96 +89,107 @@ fn context_round_trips() {
 #[test]
 fn context_must_be_1_to_255_bytes() {
     for name in [String::new(), "x".repeat(256)] {
-        assert!(matches!(Context::try_from(name.as_str()), Err(Error::Context)));
+        assert!(matches!(Context::try_from(name.as_str()), Err(Error::InvalidContextLength)));
     }
 }
 
 #[test]
 fn nullifier_derives_from_origin_and_context() {
-    let icc = [0x80; 128];
-    let nullifier = |c: &Challenge<Issued>, origin| receive(c, origin).nullifier_of(&icc).unwrap();
+    let icc_modulus = [0x80; 128];
+    let nullifier_at = |issued: &Challenge<Issued>, origin| receive_at(issued, origin).nullifier_of(&icc_modulus).unwrap();
 
-    let verifier = issue();
-    assert_eq!(verifier.nullifier_of(&icc), Some(nullifier(&verifier, ORIGIN)));
-    assert_ne!(nullifier(&verifier, ORIGIN), nullifier(&verifier, "other.example"));
+    let without_context = issue();
+    assert_eq!(without_context.nullifier_of(&icc_modulus), Some(nullifier_at(&without_context, ORIGIN)));
+    assert_ne!(nullifier_at(&without_context, ORIGIN), nullifier_at(&without_context, OTHER_ORIGIN));
 
-    let (poll_a, poll_b) = (issue().with_context(context("poll-a")), issue().with_context(context("poll-b")));
-    assert_eq!(poll_a.nullifier_of(&icc), Some(nullifier(&poll_a, ORIGIN)));
-    assert_ne!(nullifier(&poll_a, ORIGIN), nullifier(&poll_b, ORIGIN));
-    assert_ne!(nullifier(&poll_a, ORIGIN), nullifier(&verifier, ORIGIN));
-    assert_ne!(nullifier(&poll_a, ORIGIN), nullifier(&poll_a, "other.example"));
+    let (poll_a, poll_b) = (issue_in_context("poll-a"), issue_in_context("poll-b"));
+    assert_eq!(poll_a.nullifier_of(&icc_modulus), Some(nullifier_at(&poll_a, ORIGIN)));
+    assert_ne!(nullifier_at(&poll_a, ORIGIN), nullifier_at(&poll_b, ORIGIN));
+    assert_ne!(nullifier_at(&poll_a, ORIGIN), nullifier_at(&without_context, ORIGIN));
+    assert_ne!(nullifier_at(&poll_a, ORIGIN), nullifier_at(&poll_a, OTHER_ORIGIN));
 }
 
 #[test]
 fn nonces_are_fresh() {
-    let nonces: HashSet<[u8; 4]> = (0..16).map(|_| issue().nonce()).collect();
+    let nonces: HashSet<[u8; NONCE_BYTE_LEN]> = (0..16).map(|_| issue().nonce()).collect();
     assert_eq!(nonces.len(), 16);
 }
 
 #[test]
-fn malformed_challenges_are_errors() {
+fn malformed_challenges_are_rejected() {
     let challenge = issue().to_bytes();
-    let with = |at: usize, value: u8| {
-        let mut bytes = challenge.clone();
-        bytes[at] = value;
-        bytes
-    };
+    let non_utf8_context = [&challenge[..CONTEXT_BYTE_LEN_OFFSET], &[1, NON_UTF8_BYTE], &[0]].concat();
 
-    let malformed = [
-        vec![],
-        challenge[..challenge.len() - 1].to_vec(),
-        challenge[..3].to_vec(),
-        [&challenge[..], &[0]].concat(),
-        // Context length: the second-to-last byte of a challenge without a context.
-        with(challenge.len() - 2, 3),
-        [&challenge[..challenge.len() - 2], &[1, 0xFF], &[0]].concat(),
-        // Disclosure: the last byte when nothing is asked.
-        with(challenge.len() - 1, 0x10),
-        with(challenge.len() - 1, 1),
+    let cases = [
+        ("truncated", Vec::new()),
+        ("truncated", challenge[..NONCE_BYTE_LEN - 1].to_vec()),
+        ("truncated", challenge[..challenge.len() - 1].to_vec()),
+        ("truncated", with_byte(&challenge, CONTEXT_BYTE_LEN_OFFSET, 3)),
+        ("truncated", with_byte(&challenge, ATTRIBUTES_OFFSET_WITHOUT_CONTEXT, COUNTRY_ATTRIBUTE_BIT)),
+        ("trailing bytes", [&challenge[..], &[0]].concat()),
+        ("context is not UTF-8", non_utf8_context),
+        (
+            "unknown requested attributes",
+            with_byte(&challenge, ATTRIBUTES_OFFSET_WITHOUT_CONTEXT, UNKNOWN_ATTRIBUTE_BIT),
+        ),
     ];
-    for bytes in malformed {
-        let err = Challenge::from_bytes(&bytes, ORIGIN).unwrap_err();
-        assert!(matches!(err, Error::Challenge(_)), "{bytes:02x?}: {err}");
+    for (expected_reason, malformed) in &cases {
+        assert_eq!(malformation(malformed), *expected_reason, "{malformed:02x?}");
     }
-
-    // Year at byte 4 (years since 2000), month at byte 5.
-    for bytes in [with(5, 0), with(5, 13), with(4, 100)] {
-        let err = Challenge::from_bytes(&bytes, ORIGIN).unwrap_err();
-        assert!(matches!(err, Error::YearMonth { .. }), "{bytes:02x?}: {err}");
-    }
-}
-
-fn root(last: u8) -> BinRoot {
-    let mut bytes = [0; 32];
-    bytes[31] = last;
-    BinRoot::from_bytes(bytes).unwrap()
 }
 
 #[test]
-fn disclosure_round_trips() {
-    let none = receive(&issue(), ORIGIN);
-    assert_eq!((none.disclosure(), none.bin_root()), (Disclosure::NONE, None));
+fn challenge_of_an_invalid_month_is_rejected() {
+    let challenge = issue().to_bytes();
+    for (offset, value) in [(MONTH_OFFSET, 0), (MONTH_OFFSET, 13), (YEAR_OFFSET, 100)] {
+        let error = Challenge::from_bytes(&with_byte(&challenge, offset, value), ORIGIN).unwrap_err();
+        assert!(matches!(error, Error::InvalidYearMonth { .. }), "byte {offset} is {value}: {error}");
+    }
+}
 
-    let asked = Disclosure::COUNTRY | Disclosure::COMMERCIAL;
-    let received = receive(&issue().disclose(root(7), asked), ORIGIN);
-    assert_eq!((received.disclosure(), received.bin_root()), (asked, Some(root(7))));
-    assert!(received.disclosure().contains(Disclosure::COUNTRY) && !received.disclosure().contains(Disclosure::BRAND));
+#[test]
+fn requested_attributes_round_trip() {
+    let without_request = receive(&issue());
+    assert_eq!((without_request.requested_attributes(), without_request.bin_root()), (None, None));
 
-    let dropped = receive(&issue().disclose(root(7), Disclosure::NONE), ORIGIN);
-    assert_eq!(dropped.bin_root(), None);
+    let requested = RequestedAttributes::COUNTRY | RequestedAttributes::COMMERCIAL;
+    let received = receive(&issue().request_attributes(bin_root(7), requested));
+    assert_eq!((received.requested_attributes(), received.bin_root()), (Some(requested), Some(bin_root(7))));
+    assert!(requested.contains(RequestedAttributes::COUNTRY) && !requested.contains(RequestedAttributes::BRAND));
 }
 
 #[test]
 fn bin_root_must_be_a_field_element() {
-    assert!(BinRoot::from_bytes([0xFF; 32]).is_none());
-    let bytes = issue().disclose(root(7), Disclosure::ALL).to_bytes();
-    let malformed = [
-        [&bytes[..bytes.len() - 32], &[0xFF; 32]].concat(),
-        bytes[..bytes.len() - 1].to_vec(),
-        [&bytes[..], &[0]].concat(),
+    let not_a_field_element = [0xFF; BIN_ROOT_BYTE_LEN];
+    assert!(BinRoot::from_be_bytes(not_a_field_element).is_none());
+
+    let challenge = issue().request_attributes(bin_root(7), RequestedAttributes::ALL).to_bytes();
+    let before_bin_root = &challenge[..challenge.len() - BIN_ROOT_BYTE_LEN];
+    let cases = [
+        ("BIN root is not a field element", [before_bin_root, &not_a_field_element].concat()),
+        ("truncated", challenge[..challenge.len() - 1].to_vec()),
+        ("trailing bytes", [&challenge[..], &[0]].concat()),
     ];
-    for bytes in malformed {
-        let err = Challenge::from_bytes(&bytes, ORIGIN).unwrap_err();
-        assert!(matches!(err, Error::Challenge(_)), "{bytes:02x?}: {err}");
+    for (expected_reason, malformed) in &cases {
+        assert_eq!(malformation(malformed), *expected_reason, "{malformed:02x?}");
     }
+}
+
+trait AmbiguousWhenClone<Marker> {
+    const IS_NOT_CLONE: () = ();
+}
+
+struct CloneMarker;
+
+impl<Checked> AmbiguousWhenClone<()> for Checked {}
+impl<Checked: Clone> AmbiguousWhenClone<CloneMarker> for Checked {}
+
+#[test]
+fn issued_challenge_is_not_clone() {
+    const { <Challenge<Issued> as AmbiguousWhenClone<_>>::IS_NOT_CLONE }
+}
+
+#[test]
+fn verify_consumes_an_issued_challenge() {
+    let _: fn(&VerifyingKey, Challenge<Issued>, &CaKey, &Proof) -> Result<Verified> = VerifyingKey::verify;
 }

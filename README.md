@@ -49,7 +49,7 @@ When none is asked for, the BIN table is not checked against.
 | Attribute | Revealed as |
 | --- | --- |
 | Country | Issuer country, ISO 3166-1 numeric[^iso3166-1] |
-| Card type | Credit, debit or prepaid |
+| Card type | Credit, debit, or prepaid |
 | Brand | Its position in the table's brand list, counting from 1; the table names it, e.g. `VISA` |
 | Commercial | Whether the card is issued to a business entity |
 
@@ -81,7 +81,7 @@ Visa fDDA signs the terminal data of Book C-3 table C-1[^9f69] in place of a DDO
 | Nargo[^nargo] | 1.0.0-beta.26 | Compiling and testing the circuits |
 | Rust[^rustup] | 1.98.0, minimum 1.90 | The `emv` crate; rustup installs the version pinned in `emv/rust-toolchain.toml` |
 | cargo-criterion[^cargo-criterion] | 1.1.0 | Benchmarking Rust library crate |
-| provekit-cli[^provekit-cli] | 1.0.2 | Printing circuit statistics (`make circuit-stats`) |
+| provekit-cli[^provekit-cli] | 1.0.3 | Printing circuit statistics (`make circuit-stats`) |
 | Docker[^docker], adb[^adb] | any | Benchmarking on an arm64 Android device |
 
 ## Tests
@@ -118,10 +118,10 @@ make bench-android
 
 ```bash
 visa_fdda
-  TOTAL CONSTRAINTS:      83,566  (2^16.35)
-  TOTAL WITNESSES:       144,786  (2^17.14)
+  TOTAL CONSTRAINTS:      83,666  (2^16.35)
+  TOTAL WITNESSES:       144,893  (2^17.14)
 mastercard_dda
-  TOTAL CONSTRAINTS:      93,104  (2^16.51)
+  TOTAL CONSTRAINTS:      93,103  (2^16.51)
   TOTAL WITNESSES:       161,844  (2^17.30)
 ```
 
@@ -191,7 +191,7 @@ The verifier learns:
 
 - That a genuine card signed its challenge nonce, and that none of its certificates has expired.
 - A deterministic scoped nullifier of the card, useful for the verifier to prevent replay attacks from malicious users.
-- Any of the additional card attributes the verifier asked to reveal, such as the issuer name, the issuer country or the funding type of the card.
+- Any of the additional card attributes the verifier asked to reveal, such as the issuer country, the card type or the brand.
 
 The phone on which the user tapped their card sees the PAN, the expiry dates, all certificates and the card-specific ICC public key.
 None of those need to be sent to the verifier.
@@ -213,6 +213,7 @@ Instead, zkEMV wraps the offline data authentication protocol of EMV cards insid
 A nullifier is a 32-byte value that identifies a card within a verifier scope.
 It is the Poseidon2 hash of the scope and the card-specific ICC public key.
 The same card produces the same nullifier for the same verifier scope, and nullifiers are unlinkable across scopes.
+Anyone who has read the card, such as a terminal or the issuer, can compute its nullifiers, because a nullifier derives from the card's ICC public key.
 A nullifier is useful for the verifier to deduplicate cards and stop an existing user from posing as a new user, which is known as a Sybil attack.
 Because the scope derives from the verifier's origin, it is important to authenticate the verifier's request origin to prevent a verifier from learning the nullifier designated for another verifier's scope.
 If nullifier databases leak, a malicious verifier can link the presence of the same cardholder across merchants.

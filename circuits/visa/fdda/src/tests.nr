@@ -17,14 +17,20 @@ fn synthetic_tap_verifies() {
 
 #[test]
 fn nullifier_is_of_the_certified_icc_key() {
-    assert_eq(main(TRUST_ANCHORS, CHALLENGE, CARD, BIN_MEMBERSHIP).nullifier, nullifier(ICC_MODULUS, CHALLENGE.scope));
+    assert_eq(
+        main(TRUST_ANCHORS, CHALLENGE, CARD, BIN_MEMBERSHIP).nullifier,
+        nullifier(ICC_MODULUS, CHALLENGE.scope),
+    );
 }
 
 #[test]
 fn nullifier_changes_with_scope() {
     let mut challenge = CHALLENGE;
     challenge.scope += 1;
-    assert(main(TRUST_ANCHORS, challenge, CARD, BIN_MEMBERSHIP).nullifier != main(TRUST_ANCHORS, CHALLENGE, CARD, BIN_MEMBERSHIP).nullifier);
+    assert(
+        main(TRUST_ANCHORS, challenge, CARD, BIN_MEMBERSHIP).nullifier
+            != main(TRUST_ANCHORS, CHALLENGE, CARD, BIN_MEMBERSHIP).nullifier,
+    );
 }
 
 /// The fixture generator's `KINDS`: credit, VISA.
@@ -39,7 +45,16 @@ fn nothing_disclosed_needs_no_bin_table() {
     let (mut trust_anchors, mut challenge) = (TRUST_ANCHORS, CHALLENGE);
     challenge.disclosure = 0;
     trust_anchors.bin_root = 0;
-    let no_bin = BinMembership { low: 0, high: 0, country: 0, card_type: 0, brand: 0, commercial: false, slot: 0, siblings: [0; 24] };
+    let no_bin = BinMembership {
+        low: 0,
+        high: 0,
+        country: 0,
+        card_type: 0,
+        brand: 0,
+        commercial: false,
+        slot: 0,
+        siblings: [0; 24],
+    };
     let revealed = main(trust_anchors, challenge, CARD, no_bin);
     let a = revealed.bin_attributes;
     assert_eq((a.country, a.card_type, a.brand, a.commercial), (0, 0, 0, false));
@@ -78,7 +93,81 @@ fn wrong_nonce_fails() {
 #[test(should_fail_with = "recovered hash mismatch")]
 fn wrong_card_auth_related_data_fails() {
     let mut card = CARD;
-    card.card_auth_related_data[1] ^= 1;
+    card.card_auth_related_data.set(1, card.card_auth_related_data.get(1) ^ 1);
+    let _ = main(TRUST_ANCHORS, CHALLENGE, card, BIN_MEMBERSHIP);
+}
+
+#[test(should_fail_with = "recovered hash mismatch")]
+fn dropped_card_auth_related_data_byte_fails() {
+    let mut card = CARD;
+    let _ = card.card_auth_related_data.pop();
+    let _ = main(TRUST_ANCHORS, CHALLENGE, card, BIN_MEMBERSHIP);
+}
+
+#[test]
+fn shortest_card_auth_related_data_verifies() {
+    let mut card = CARD;
+    card.card_auth_related_data = BoundedVec::from_array(vectors::SHORTEST_CARD_AUTH_RELATED_DATA);
+    card.signed_dynamic_app_data = vectors::SHORTEST_SIGNED_DYNAMIC_APP_DATA;
+    let _ = main(TRUST_ANCHORS, CHALLENGE, card, BIN_MEMBERSHIP);
+}
+
+#[test]
+fn shortest_card_auth_related_data_verifies_with_static_data() {
+    let mut card = vectors_oda::CARD;
+    card.card_auth_related_data =
+        BoundedVec::from_array(vectors_oda::SHORTEST_CARD_AUTH_RELATED_DATA);
+    card.signed_dynamic_app_data = vectors_oda::SHORTEST_SIGNED_DYNAMIC_APP_DATA;
+    let _ = main(
+        vectors_oda::TRUST_ANCHORS,
+        vectors_oda::CHALLENGE,
+        card,
+        vectors_oda::BIN_MEMBERSHIP,
+    );
+}
+
+#[test]
+fn longest_card_auth_related_data_verifies() {
+    let mut card = CARD;
+    card.card_auth_related_data = BoundedVec::from_array(vectors::LONGEST_CARD_AUTH_RELATED_DATA);
+    card.signed_dynamic_app_data = vectors::LONGEST_SIGNED_DYNAMIC_APP_DATA;
+    let _ = main(TRUST_ANCHORS, CHALLENGE, card, BIN_MEMBERSHIP);
+}
+
+#[test]
+fn longest_card_auth_related_data_verifies_with_static_data() {
+    let mut card = vectors_oda::CARD;
+    card.card_auth_related_data =
+        BoundedVec::from_array(vectors_oda::LONGEST_CARD_AUTH_RELATED_DATA);
+    card.signed_dynamic_app_data = vectors_oda::LONGEST_SIGNED_DYNAMIC_APP_DATA;
+    let _ = main(
+        vectors_oda::TRUST_ANCHORS,
+        vectors_oda::CHALLENGE,
+        card,
+        vectors_oda::BIN_MEMBERSHIP,
+    );
+}
+
+#[test(should_fail_with = "recovered hash mismatch")]
+fn wrong_last_byte_of_longest_card_auth_related_data_fails() {
+    let mut card = CARD;
+    card.card_auth_related_data = BoundedVec::from_array(vectors::LONGEST_CARD_AUTH_RELATED_DATA);
+    card.card_auth_related_data.set(15, card.card_auth_related_data.get(15) ^ 1);
+    card.signed_dynamic_app_data = vectors::LONGEST_SIGNED_DYNAMIC_APP_DATA;
+    let _ = main(TRUST_ANCHORS, CHALLENGE, card, BIN_MEMBERSHIP);
+}
+
+#[test(should_fail_with = "card authentication related data is too short")]
+fn too_short_card_auth_related_data_fails() {
+    let mut card = CARD;
+    card.card_auth_related_data = BoundedVec::from_array([0x01, 0, 0, 0]);
+    let _ = main(TRUST_ANCHORS, CHALLENGE, card, BIN_MEMBERSHIP);
+}
+
+#[test(should_fail_with = "fDDA version must be 1")]
+fn other_fdda_version_fails() {
+    let mut card = CARD;
+    card.card_auth_related_data.set(0, 0x02);
     let _ = main(TRUST_ANCHORS, CHALLENGE, card, BIN_MEMBERSHIP);
 }
 
@@ -140,13 +229,19 @@ fn tap_with_static_data_verifies() {
         vectors_oda::CARD,
         vectors_oda::BIN_MEMBERSHIP,
     );
-    assert_eq(revealed.nullifier, nullifier(vectors_oda::ICC_MODULUS, vectors_oda::CHALLENGE.scope));
+    assert_eq(
+        revealed.nullifier,
+        nullifier(vectors_oda::ICC_MODULUS, vectors_oda::CHALLENGE.scope),
+    );
 }
 
 #[test(should_fail_with = "recovered hash mismatch")]
 fn tampered_static_data_fails() {
     let mut card = vectors_oda::CARD;
-    card.certificates.static_data_to_authenticate.set(0, card.certificates.static_data_to_authenticate.get(0) ^ 1);
+    card.certificates.static_data_to_authenticate.set(
+        0,
+        card.certificates.static_data_to_authenticate.get(0) ^ 1,
+    );
     let _ = main(
         vectors_oda::TRUST_ANCHORS,
         vectors_oda::CHALLENGE,

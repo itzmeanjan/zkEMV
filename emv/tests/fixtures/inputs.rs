@@ -1,227 +1,238 @@
-//! A circuit's inputs from its synthetic tap, as the circuit's test vectors.
-
-use emv::{BinTable, PAN_PREFIX_DIGIT_COUNT, Scheme};
+use emv::Scheme;
 use num_bigint::BigUint;
-use serde_json::Value as Json;
 
 use crate::{
+    bin_table::{BinMembership, BinTable},
+    card_profile::CardProfile,
     layout::{BITS_PER_BYTE, ICC_PUBKEY_REMAINDER_MAX_BYTE_LEN, ISSUER_PUBKEY_REMAINDER_MAX_BYTE_LEN},
-    merkle,
-    synthetic::{Kind, SyntheticTap},
+    rsa::RsaKey,
+    synthetic::SyntheticTap,
 };
 
-/// Pinned, so the generated files don't change every month.
 const TODAY_YYMM: u32 = 2609;
-/// Any field element; the emv crate derives real ones.
 const SCOPE: u32 = 0x5_C09E;
-/// The circuits' `DISCLOSE_BIT_LEN`: one bit per BIN attribute.
-const DISCLOSE_BIT_LEN: u32 = 4;
-const DISCLOSE_ALL: u32 = (1 << DISCLOSE_BIT_LEN) - 1;
-/// The circuits' `LIMB_BIT_LEN`.
+const DISCLOSURE_BIT_LEN: u32 = 4;
+const DISCLOSE_ALL: u32 = (1 << DISCLOSURE_BIT_LEN) - 1;
 const LIMB_BIT_LEN: usize = 120;
 
-const CRATE_TYPES: [&str; 1] = ["Card"];
+const CARD_TYPE_NAME: &str = "Card";
 
-#[derive(Clone)]
-enum Value {
+enum NoirValue {
     Bool(bool),
-    Int(BigUint),
-    Ints(Vec<BigUint>),
-    BoundedVec(Vec<BigUint>, usize),
-    Struct(&'static str, Vec<(&'static str, Value)>),
+    Integer(BigUint),
+    Integers(Vec<BigUint>),
+    Bytes(Vec<u8>),
+    BoundedBytes(Vec<u8>),
+    Struct(NoirStruct),
 }
 
-/// `main`'s parameters, and the ICC modulus the tap certifies, for the circuit tests.
+impl NoirValue {
+    fn integer(number: impl Into<BigUint>) -> Self {
+        Self::Integer(number.into())
+    }
+
+    fn zero_padded(mut bytes: Vec<u8>, byte_len: usize) -> Self {
+        bytes.resize(byte_len, 0);
+        Self::Bytes(bytes)
+    }
+
+    fn to_noir(&self) -> String {
+        match self {
+            Self::Bool(boolean) => boolean.to_string(),
+            Self::Integer(number) => format!("{number:#x}"),
+            Self::Integers(numbers) => {
+                let numbers: Vec<String> = numbers.iter().map(|number| format!("{number:#x}")).collect();
+                format!("[{}]", numbers.join(", "))
+            }
+            Self::Bytes(bytes) => format!("decode_hex(\"{}\")", const_hex::encode(bytes)),
+            Self::BoundedBytes(bytes) => {
+                format!("BoundedVec::from_array(decode_hex::<_, {}>(\"{}\"))", bytes.len(), const_hex::encode(bytes))
+            }
+            Self::Struct(noir_struct) => noir_struct.to_noir(),
+        }
+    }
+}
+
+struct NoirStruct {
+    type_name: &'static str,
+    fields: Vec<(&'static str, NoirValue)>,
+}
+
+impl NoirStruct {
+    fn type_names(&self) -> Vec<&'static str> {
+        let nested = self.fields.iter().filter_map(|(_, value)| match value {
+            NoirValue::Struct(noir_struct) => Some(noir_struct.type_names()),
+            NoirValue::Bool(_) | NoirValue::Integer(_) | NoirValue::Integers(_) | NoirValue::Bytes(_) | NoirValue::BoundedBytes(_) => None,
+        });
+        [self.type_name].into_iter().chain(nested.flatten()).collect()
+    }
+
+    fn to_noir(&self) -> String {
+        let fields: Vec<String> = self.fields.iter().map(|(name, value)| format!("{name}: {}", value.to_noir())).collect();
+        format!("{} {{ {} }}", self.type_name, fields.join(", "))
+    }
+}
+
+struct ByteArrayGlobal {
+    name: String,
+    bytes: Vec<u8>,
+}
+
+impl ByteArrayGlobal {
+    fn to_noir(&self) -> String {
+        format!(
+            "pub global {}: [u8; {}] = {};",
+            self.name,
+            self.bytes.len(),
+            NoirValue::Bytes(self.bytes.clone()).to_noir()
+        )
+    }
+}
+
 pub(crate) struct Inputs {
-    params: Vec<(&'static str, Value)>,
-    icc_modulus: Vec<u8>,
+    parameters: [(&'static str, NoirStruct); 4],
+    icc_modulus: ByteArrayGlobal,
+    fdda_length_bounds: Vec<ByteArrayGlobal>,
 }
 
 impl Inputs {
-    /// `static_data_capacity` is the circuit's `STATIC_DATA_MAX_BYTE_LEN`.
-    pub(crate) fn new(kind: &Kind, synthetic: &SyntheticTap, ca_modulus: &[u8], bin_table: &str, static_data_capacity: usize) -> Self {
-        let tap: Json = serde_json::from_str(&synthetic.json).unwrap();
-        let bins: Json = serde_json::from_str(bin_table).unwrap();
-        let nonce = bytes_of(&tap["terminal"]["nonce"]);
-
-        let root = BinTable::from_json(bin_table.as_bytes()).unwrap().root();
-        let prefix: u64 = synthetic.pan[..PAN_PREFIX_DIGIT_COUNT].parse().unwrap();
-        let range = bins["ranges"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|r| (r["low"].as_u64().unwrap()..=r["high"].as_u64().unwrap()).contains(&prefix))
-            .unwrap_or_else(|| panic!("fixtures/bin-table.json: no range holds PAN prefix {prefix}"));
-        let siblings = merkle::path(&bins, merkle::slot_of(range));
-
-        let mut params = vec![
-            (
-                "trust_anchors",
-                Value::Struct(
-                    "TrustAnchors",
-                    vec![
-                        ("ca_modulus", Value::Ints(limbs(ca_modulus))),
-                        ("bin_root", Value::Int(BigUint::from_bytes_be(&root.to_bytes()))),
-                    ],
-                ),
-            ),
-            (
-                "challenge",
-                Value::Struct(
-                    "Challenge",
-                    vec![
-                        ("nonce", bytes(&nonce)),
-                        ("today_yymm", int(TODAY_YYMM)),
-                        ("scope", int(SCOPE)),
-                        ("disclosure", int(DISCLOSE_ALL)),
-                    ],
-                ),
-            ),
-        ];
-
+    pub(crate) fn new(profile: &CardProfile, tap: &SyntheticTap, ca_key: &RsaKey, bin_table: &BinTable, static_data_capacity: usize) -> Self {
         assert!(
-            synthetic.static_data.len() <= static_data_capacity,
+            tap.static_data().len() <= static_data_capacity,
             "{}: static data exceeds the circuit's bound",
-            kind.name
+            profile.fixture_name
         );
-        let mut storage: Vec<BigUint> = synthetic.static_data.iter().map(|&b| BigUint::from(b)).collect();
-        storage.resize(static_data_capacity, BigUint::ZERO);
-        let certificates = (
-            "certificates",
-            Value::Struct(
-                "Certificates",
-                vec![
-                    ("issuer_pubkey_cert", bytes(&tag(&tap, "90"))),
-                    (
-                        "issuer_pubkey_remainder",
-                        bytes(&zero_padded(tag(&tap, "92"), ISSUER_PUBKEY_REMAINDER_MAX_BYTE_LEN)),
-                    ),
-                    ("issuer_pubkey_exponent", int(tag(&tap, "9F32")[0])),
-                    ("icc_pubkey_cert", bytes(&tag(&tap, "9F46"))),
-                    (
-                        "icc_pubkey_remainder",
-                        bytes(&zero_padded(tag(&tap, "9F48"), ICC_PUBKEY_REMAINDER_MAX_BYTE_LEN)),
-                    ),
-                    ("icc_pubkey_exponent", int(tag(&tap, "9F47")[0])),
-                    ("static_data_to_authenticate", Value::BoundedVec(storage, synthetic.static_data.len())),
-                ],
-            ),
-        );
-        let sdad = ("signed_dynamic_app_data", bytes(&tag(&tap, "9F4B")));
-        let card = match kind.scheme {
-            Scheme::VisaFdda => vec![certificates, sdad, ("card_auth_related_data", bytes(&tag(&tap, "9F69")))],
-            Scheme::MastercardDda => vec![certificates, sdad],
-        };
-        params.push(("card", Value::Struct("Card", card)));
-
-        params.push((
-            "bin_membership",
-            Value::Struct(
-                "BinMembership",
-                vec![
-                    ("low", Value::Int(range["low"].as_u64().unwrap().into())),
-                    ("high", Value::Int(range["high"].as_u64().unwrap().into())),
-                    ("country", Value::Int(range["country"].as_u64().unwrap().into())),
-                    ("card_type", Value::Int(merkle::card_type_code(range).into())),
-                    ("brand", Value::Int(merkle::brand_code(&bins, range).into())),
-                    ("commercial", Value::Bool(range["commercial"].as_bool().unwrap())),
-                    ("slot", Value::Int(merkle::slot_of(range).into())),
-                    ("siblings", Value::Ints(siblings)),
-                ],
-            ),
-        ));
-
         Self {
-            params,
-            icc_modulus: synthetic.icc_modulus.clone(),
+            parameters: [
+                ("TRUST_ANCHORS", trust_anchors(ca_key, bin_table)),
+                ("CHALLENGE", challenge(tap)),
+                ("CARD", card(profile, tap)),
+                ("BIN_MEMBERSHIP", bin_membership(bin_table.membership(tap.pan()))),
+            ],
+            icc_modulus: ByteArrayGlobal {
+                name: "ICC_MODULUS".to_owned(),
+                bytes: tap.icc_modulus().to_vec(),
+            },
+            fdda_length_bounds: tap
+                .fdda_length_bounds()
+                .iter()
+                .flat_map(|bound| {
+                    [
+                        ("CARD_AUTH_RELATED_DATA", &bound.card_auth_related_data),
+                        ("SIGNED_DYNAMIC_APP_DATA", &bound.signed_dynamic_app_data),
+                    ]
+                    .map(|(field, bytes)| ByteArrayGlobal {
+                        name: format!("{}_{field}", bound.name),
+                        bytes: bytes.clone(),
+                    })
+                })
+                .collect(),
         }
     }
 
-    /// A global per parameter, named after it. `nargo fmt` lays it out.
     pub(crate) fn to_noir(&self) -> String {
-        let mut types = Vec::new();
-        for (_, value) in &self.params {
-            value.struct_types(&mut types);
-        }
-        types.sort_unstable();
-        types.dedup();
-        let (crate_types, emv_types): (Vec<&str>, Vec<&str>) = types.into_iter().partition(|ty| CRATE_TYPES.contains(ty));
-        let icc_modulus = bytes(&self.icc_modulus);
+        let mut emv_items: Vec<&str> = self
+            .parameters
+            .iter()
+            .flat_map(|(_, parameter)| parameter.type_names())
+            .filter(|&type_name| type_name != CARD_TYPE_NAME)
+            .chain(["decode_hex"])
+            .collect();
+        emv_items.sort_unstable_by_key(|item| item.to_lowercase());
 
-        let mut lines = vec![
-            "// Generated by the `emv` crate's fixture generator from the synthetic taps.".to_owned(),
-            format!("use crate::{{{}}};", crate_types.join(", ")),
-            format!("use emv::{{{}}};", emv_types.join(", ")),
-            String::new(),
-            format!("pub global ICC_MODULUS: [u8; {}] = {};", self.icc_modulus.len(), icc_modulus.noir()),
-        ];
-        for (name, value) in &self.params {
-            let Value::Struct(ty, _) = value else {
-                unreachable!("parameters are structs")
-            };
-            lines.push(format!("\npub global {}: {ty} = {};", name.to_uppercase(), value.noir()));
-        }
-        lines.join("\n") + "\n"
+        let imports = format!("use crate::{{{CARD_TYPE_NAME}}};\nuse emv::{{{}}};", emv_items.join(", "));
+        let parameters = self
+            .parameters
+            .iter()
+            .map(|(name, parameter)| format!("pub global {name}: {} = {};", parameter.type_name, parameter.to_noir()));
+        let sections: Vec<String> = [imports, self.icc_modulus.to_noir()]
+            .into_iter()
+            .chain(parameters)
+            .chain(self.fdda_length_bounds.iter().map(ByteArrayGlobal::to_noir))
+            .collect();
+        sections.join("\n\n") + "\n"
     }
 }
 
-impl Value {
-    fn struct_types(&self, out: &mut Vec<&'static str>) {
-        if let Self::Struct(ty, fields) = self {
-            out.push(*ty);
-            for (_, value) in fields {
-                value.struct_types(out);
-            }
-        }
-    }
-
-    fn noir(&self) -> String {
-        match self {
-            Self::Bool(b) => b.to_string(),
-            Self::Int(n) => format!("{n:#x}"),
-            Self::Ints(v) => format!("[{}]", v.iter().map(|n| format!("{n:#x}")).collect::<Vec<_>>().join(", ")),
-            Self::BoundedVec(storage, len) => format!("BoundedVec::from_parts({}, {len})", Self::Ints(storage.clone()).noir()),
-            Self::Struct(ty, fields) => {
-                let fields: Vec<String> = fields.iter().map(|(name, value)| format!("{name}: {}", value.noir())).collect();
-                format!("{ty} {{ {} }}", fields.join(", "))
-            }
-        }
+fn trust_anchors(ca_key: &RsaKey, bin_table: &BinTable) -> NoirStruct {
+    NoirStruct {
+        type_name: "TrustAnchors",
+        fields: vec![
+            ("ca_modulus", NoirValue::Integers(modulus_limbs(&ca_key.modulus()))),
+            ("bin_root", NoirValue::Integer(bin_table.root())),
+        ],
     }
 }
 
-/// 120-bit little-endian limbs.
-fn limbs(modulus: &[u8]) -> Vec<BigUint> {
-    let n = BigUint::from_bytes_be(modulus);
-    let mask = (BigUint::from(1_u8) << LIMB_BIT_LEN) - 1_u8;
+fn challenge(tap: &SyntheticTap) -> NoirStruct {
+    NoirStruct {
+        type_name: "Challenge",
+        fields: vec![
+            ("nonce", NoirValue::Bytes(tap.nonce().to_vec())),
+            ("today_yymm", NoirValue::integer(TODAY_YYMM)),
+            ("scope", NoirValue::integer(SCOPE)),
+            ("disclosure", NoirValue::integer(DISCLOSE_ALL)),
+        ],
+    }
+}
+
+fn card(profile: &CardProfile, tap: &SyntheticTap) -> NoirStruct {
+    let mut fields = vec![
+        ("certificates", NoirValue::Struct(certificates(tap))),
+        ("signed_dynamic_app_data", NoirValue::Bytes(tap.value_or_empty("9F4B"))),
+    ];
+    match profile.scheme {
+        Scheme::VisaFdda => fields.push(("card_auth_related_data", NoirValue::BoundedBytes(tap.value_or_empty("9F69")))),
+        Scheme::MastercardDda => {}
+    }
+    NoirStruct {
+        type_name: CARD_TYPE_NAME,
+        fields,
+    }
+}
+
+fn certificates(tap: &SyntheticTap) -> NoirStruct {
+    NoirStruct {
+        type_name: "Certificates",
+        fields: vec![
+            ("issuer_pubkey_cert", NoirValue::Bytes(tap.value_or_empty("90"))),
+            (
+                "issuer_pubkey_remainder",
+                NoirValue::zero_padded(tap.value_or_empty("92"), ISSUER_PUBKEY_REMAINDER_MAX_BYTE_LEN),
+            ),
+            ("issuer_pubkey_exponent", NoirValue::integer(tap.value_or_empty("9F32")[0])),
+            ("icc_pubkey_cert", NoirValue::Bytes(tap.value_or_empty("9F46"))),
+            (
+                "icc_pubkey_remainder",
+                NoirValue::zero_padded(tap.value_or_empty("9F48"), ICC_PUBKEY_REMAINDER_MAX_BYTE_LEN),
+            ),
+            ("icc_pubkey_exponent", NoirValue::integer(tap.value_or_empty("9F47")[0])),
+            ("static_data_to_authenticate", NoirValue::BoundedBytes(tap.static_data().to_vec())),
+        ],
+    }
+}
+
+fn bin_membership(membership: BinMembership<'_>) -> NoirStruct {
+    let range = membership.range;
+    NoirStruct {
+        type_name: "BinMembership",
+        fields: vec![
+            ("low", NoirValue::integer(range.low)),
+            ("high", NoirValue::integer(range.high)),
+            ("country", NoirValue::integer(range.attributes.country)),
+            ("card_type", NoirValue::integer(range.attributes.card_type.code())),
+            ("brand", NoirValue::integer(membership.brand_code)),
+            ("commercial", NoirValue::Bool(range.attributes.commercial)),
+            ("slot", NoirValue::integer(range.slot)),
+            ("siblings", NoirValue::Integers(membership.siblings)),
+        ],
+    }
+}
+
+fn modulus_limbs(modulus: &[u8]) -> Vec<BigUint> {
+    let number = BigUint::from_bytes_be(modulus);
+    let limb_mask = (BigUint::from(1_u8) << LIMB_BIT_LEN) - 1_u8;
     (0..(modulus.len() * BITS_PER_BYTE).div_ceil(LIMB_BIT_LEN))
-        .map(|i| (&n >> (LIMB_BIT_LEN * i)) & &mask)
+        .map(|index| (&number >> (LIMB_BIT_LEN * index)) & &limb_mask)
         .collect()
-}
-
-/// A TLV value; empty if the tap has no such tag.
-fn tag(tap: &Json, name: &str) -> Vec<u8> {
-    tap["elements"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["tag"] == name)
-        .map(|e| const_hex::decode(e["value"].as_str().unwrap()).unwrap())
-        .unwrap_or_default()
-}
-
-fn bytes_of(json: &Json) -> Vec<u8> {
-    json.as_array().unwrap().iter().map(|b| u8::try_from(b.as_u64().unwrap()).unwrap()).collect()
-}
-
-fn zero_padded(mut b: Vec<u8>, len: usize) -> Vec<u8> {
-    b.resize(len, 0);
-    b
-}
-
-fn bytes(b: &[u8]) -> Value {
-    Value::Ints(b.iter().map(|&x| BigUint::from(x)).collect())
-}
-
-fn int(n: impl Into<BigUint>) -> Value {
-    Value::Int(n.into())
 }

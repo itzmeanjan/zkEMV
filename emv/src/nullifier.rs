@@ -1,138 +1,137 @@
 use ark_bn254::Fr;
-use ark_ff::{BigInteger, PrimeField, Zero};
-use taceo_poseidon2::bn254::t4::permutation_in_place;
+use ark_ff::{PrimeField, Zero};
 
-use crate::layout::FIELD_BYTE_LEN;
-
-const NULLIFIER_DOMAIN_SEPARATOR: &[u8] = b"zkEMV nullifier v1";
-const SCOPE_DOMAIN_SEPARATOR: &[u8] = b"zkEMV scope v1";
+use crate::{
+    Context,
+    field::{Poseidon2Digest, ToBeByteArray},
+    layout::FIELD_BYTE_LEN,
+};
 
 const LANE_BYTE_LEN: usize = 31;
 const LANE_COUNT: usize = 6;
+const ICC_MODULUS_MAX_BYTE_LEN: usize = LANE_COUNT * LANE_BYTE_LEN;
+
 const DOMAIN_SEPARATOR_INDEX: usize = 0;
 const SCOPE_INDEX: usize = DOMAIN_SEPARATOR_INDEX + 1;
 const FIRST_LANE_INDEX: usize = SCOPE_INDEX + 1;
 const HASH_INPUT_FIELD_COUNT: usize = FIRST_LANE_INDEX + LANE_COUNT;
 
-/// noir-lang/poseidon's sponge: t = 4, rate 3, the input length times 2^64 in the capacity lane.
-const SPONGE_WIDTH: usize = 4;
-const SPONGE_RATE: usize = SPONGE_WIDTH - 1;
-const LENGTH_TAG_SCALE: u128 = 1 << u64::BITS;
-
-/// A card's identifier in one scope, from a proof.
-///
-/// The same card in the same scope always gives the same nullifier; different cards or
-/// scopes give unrelated ones. It hashes the card's ICC public key, so anyone who has read
-/// the card, such as a terminal or the issuer, can compute it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Nullifier([u8; FIELD_BYTE_LEN]);
 
 impl Nullifier {
-    /// The field element, big-endian.
+    pub(crate) fn derive(icc_modulus: IccModulus<'_>, scope: Scope) -> Self {
+        let digest = HashInput::new(DomainSeparator::NULLIFIER)
+            .with_field(scope.to_field())
+            .with_lanes(icc_modulus.0)
+            .zero_padded_to(HASH_INPUT_FIELD_COUNT)
+            .digest();
+        Self::from_circuit_output(digest.to_field())
+    }
+
+    pub(crate) fn from_circuit_output(output: Fr) -> Self {
+        Self(output.to_be_byte_array())
+    }
+
     #[must_use]
-    pub fn to_bytes(self) -> [u8; FIELD_BYTE_LEN] {
+    pub fn to_be_bytes(self) -> [u8; FIELD_BYTE_LEN] {
         self.0
     }
+}
 
-    pub(crate) fn from_field(f: Fr) -> Self {
-        Self(to_be_bytes(f))
+#[derive(Clone, Copy)]
+pub(crate) struct IccModulus<'a>(&'a [u8]);
+
+impl<'a> IccModulus<'a> {
+    pub(crate) fn from_be_bytes(bytes: &'a [u8]) -> Option<Self> {
+        (bytes.len() <= ICC_MODULUS_MAX_BYTE_LEN).then_some(Self(bytes))
     }
 }
 
-pub(crate) fn to_be_bytes(f: Fr) -> [u8; FIELD_BYTE_LEN] {
-    let mut out = [0; FIELD_BYTE_LEN];
-    out.copy_from_slice(&f.into_bigint().to_bytes_be());
-    out
-}
+#[derive(Clone, Copy)]
+pub(crate) struct Scope(Fr);
 
-/// The circuit's nullifier: Poseidon2 of `[NULLIFIER_DOMAIN_SEPARATOR, scope, m₀, …, m₅]`,
-/// the modulus in 31-byte lanes. `None` if the modulus exceeds the six lanes.
-pub(crate) fn nullifier(icc_modulus: &[u8], scope: Fr) -> Option<Fr> {
-    let mut input = vec![domain_separator(NULLIFIER_DOMAIN_SEPARATOR), scope];
-    input.extend(lanes(icc_modulus));
-    (input.len() <= HASH_INPUT_FIELD_COUNT).then(|| {
-        input.resize(HASH_INPUT_FIELD_COUNT, Fr::zero());
-        hash(&input)
-    })
-}
-
-pub(crate) fn scope(origin: &str, context: Option<&[u8]>) -> Fr {
-    let mut input = vec![domain_separator(SCOPE_DOMAIN_SEPARATOR)];
-    for bytes in std::iter::once(origin.as_bytes()).chain(context) {
-        input.push(Fr::from_be_bytes_mod_order(&bytes.len().to_be_bytes()));
-        input.extend(lanes(bytes));
-    }
-    hash(&input)
-}
-
-fn domain_separator(ascii: &[u8]) -> Fr {
-    Fr::from_be_bytes_mod_order(ascii)
-}
-
-fn lanes(bytes: &[u8]) -> impl Iterator<Item = Fr> + '_ {
-    bytes.chunks(LANE_BYTE_LEN).map(Fr::from_be_bytes_mod_order)
-}
-
-/// noir-lang/poseidon's `Poseidon2::hash`: t = 4, rate 3, the input length times 2^64 in
-/// the capacity lane, a permutation per block including a final partial one, output lane 0.
-pub(crate) fn hash(input: &[Fr]) -> Fr {
-    let mut state = [Fr::zero(); SPONGE_WIDTH];
-    if let Some(capacity) = state.last_mut() {
-        *capacity = Fr::from_be_bytes_mod_order(&input.len().to_be_bytes()) * Fr::from(LENGTH_TAG_SCALE);
-    }
-
-    for block in input.chunks(SPONGE_RATE) {
-        for (lane, x) in state.iter_mut().zip(block) {
-            *lane += x;
+impl Scope {
+    pub(crate) fn new(origin: &str, context: Option<&Context>) -> Self {
+        let mut input = HashInput::new(DomainSeparator::SCOPE).with_length_prefixed_lanes(origin.as_bytes());
+        if let Some(context) = context {
+            input = input.with_length_prefixed_lanes(context.as_ref().as_bytes());
         }
-        permutation_in_place(&mut state);
+        Self(input.digest().to_field())
     }
 
-    if input.is_empty() {
-        permutation_in_place(&mut state);
+    pub(crate) fn to_field(self) -> Fr {
+        self.0
+    }
+}
+
+#[derive(Clone, Copy)]
+struct DomainSeparator(&'static [u8]);
+
+impl DomainSeparator {
+    const NULLIFIER: Self = Self(b"zkEMV nullifier v1");
+    const SCOPE: Self = Self(b"zkEMV scope v1");
+}
+
+struct HashInput(Vec<Fr>);
+
+impl HashInput {
+    fn new(domain_separator: DomainSeparator) -> Self {
+        Self(vec![Fr::from_be_bytes_mod_order(domain_separator.0)])
     }
 
-    let [out, ..] = state;
-    out
+    fn with_field(mut self, field: Fr) -> Self {
+        self.0.push(field);
+        self
+    }
+
+    fn with_lanes(mut self, bytes: &[u8]) -> Self {
+        self.0.extend(bytes.chunks(LANE_BYTE_LEN).map(Fr::from_be_bytes_mod_order));
+        self
+    }
+
+    fn with_length_prefixed_lanes(self, bytes: &[u8]) -> Self {
+        self.with_field(Fr::from_be_bytes_mod_order(&bytes.len().to_be_bytes())).with_lanes(bytes)
+    }
+
+    fn zero_padded_to(mut self, field_count: usize) -> Self {
+        self.0.resize(field_count, Fr::zero());
+        self
+    }
+
+    fn digest(&self) -> Poseidon2Digest {
+        Poseidon2Digest::of(&self.0)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use ark_bn254::Fr;
-    use ark_ff::{BigInteger, PrimeField};
 
-    use super::{Nullifier, hash, nullifier};
+    use super::{IccModulus, Nullifier, Scope};
+    use crate::Context;
 
-    fn hex(f: Fr) -> String {
-        const_hex::encode(f.into_bigint().to_bytes_be())
-    }
-
-    /// noir-lang/poseidon v0.3.0's own vectors (`test_poseidon2_1` and `_3`), one partial
-    /// and one full block.
-    #[test]
-    fn hash_matches_the_circuits() {
-        assert_eq!(
-            hex(hash(&[Fr::from(1000u16)])),
-            "16433a80e26a23547e25d61dd95fd5793d1ca2dcd78ae64cd146d3b99a35fa7c"
-        );
-        let full = [1000u16, 2000, 3000].map(Fr::from);
-        assert_eq!(hex(hash(&full)), "0f1badcd0d52ced816fb6e6826fdf66ada038135d53cbb993f320ca6529223cd");
-    }
-
-    /// The circuits' nullifier test checks the same value.
     #[test]
     fn nullifier_known_answer() {
         let modulus: Vec<u8> = (1..=128).collect();
-        let n = nullifier(&modulus, Fr::from(7u8)).map(|n| Nullifier::from_field(n).to_bytes());
+        let nullifier = IccModulus::from_be_bytes(&modulus).map(|modulus| Nullifier::derive(modulus, Scope(Fr::from(7u8))));
         assert_eq!(
-            n.map(const_hex::encode),
+            nullifier.map(|nullifier| const_hex::encode(nullifier.to_be_bytes())),
             Some("10bea8dfa6f518e8c2f41fd4bec8efbbb0932081fb73a04a9a6b7d71aa0c48ba".to_owned())
         );
     }
 
     #[test]
-    fn modulus_longer_than_six_lanes_has_no_nullifier() {
-        assert!(nullifier(&[1; 186], Fr::from(1u8)).is_some());
-        assert!(nullifier(&[1; 187], Fr::from(1u8)).is_none());
+    fn icc_modulus_longer_than_six_lanes_is_rejected() {
+        assert!(IccModulus::from_be_bytes(&[1; 186]).is_some());
+        assert!(IccModulus::from_be_bytes(&[1; 187]).is_none());
+    }
+
+    #[test]
+    fn scope_separates_the_origin_from_the_context() {
+        let context = Context::try_from("b").ok();
+        let origin_and_context = Scope::new("a", context.as_ref()).to_field();
+        assert_ne!(origin_and_context, Scope::new("ab", None).to_field());
+        assert_ne!(origin_and_context, Scope::new("a", None).to_field());
     }
 }

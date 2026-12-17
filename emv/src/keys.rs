@@ -1,5 +1,9 @@
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::{
+    io::{self, Read},
+    panic::{AssertUnwindSafe, catch_unwind},
+};
 
+use anyhow::{Context, ensure};
 use noirc_artifacts::program::ProgramArtifact;
 use provekit_common::{
     NoirProof, NoirProofScheme, Prover, Verifier,
@@ -10,260 +14,192 @@ use provekit_r1cs_compiler::NoirProofSchemeBuilder;
 use provekit_verifier::Verify;
 
 use crate::{
-    BinTable, CaKey, Card, Challenge, Disclosed, Error, Issued, Nullifier, Received, Result, Scheme,
-    bin_table::Membership,
-    pan,
-    witness::{input_map, public_input_map, public_inputs},
+    BinTable, CaKey, Card, Challenge, DisclosedAttributes, Error, Issued, Nullifier, Received, RequestedAttributes, Result, Scheme, witness::PublicInputs,
 };
 
-/// Builds the key pair for a compiled circuit.
-///
-/// `compiled_circuit` is the JSON that `nargo compile` (nargo 1.0.0-beta.26) writes
-/// for the `visa_fdda` or `mastercard_dda` package. The scheme is detected from the circuit's parameters.
-///
-/// Deterministic and slow. Run it once and distribute the keys with `to_bytes`.
-///
-/// # Errors
-///
-/// - [`Error::Artifact`]: not a compiled circuit.
-/// - [`Error::UnknownCircuit`]: not a circuit of any [`Scheme`].
-/// - [`Error::ProveKit`]: ProveKit can't compile the circuit.
-pub fn prepare(compiled_circuit: &[u8]) -> Result<(ProvingKey, VerifyingKey)> {
-    let program: ProgramArtifact = serde_json::from_slice(compiled_circuit)?;
-    let scheme = Scheme::from_abi(&program.abi)?;
-    let noir_scheme = provekit(|| NoirProofScheme::from_program(program))?;
-    Ok((
-        ProvingKey {
-            scheme,
-            prover: Prover::from_noir_proof_scheme(noir_scheme.clone()),
-        },
-        VerifyingKey {
-            scheme,
-            verifier: Verifier::from_noir_proof_scheme(noir_scheme),
-        },
-    ))
+#[cfg(panic = "abort")]
+compile_error!("emv catches panics of ProveKit, so it needs `panic = \"unwind\"`");
+
+const PROVEKIT_HEADER_BYTE_LEN: usize = 20;
+const DECOMPRESSED_PROOF_MAX_BYTE_LEN_LOG2: u32 = 21;
+const DECOMPRESSED_PROOF_MAX_BYTE_LEN: u64 = 1 << DECOMPRESSED_PROOF_MAX_BYTE_LEN_LOG2;
+
+pub struct CompiledCircuit {
+    scheme: Scheme,
+    program: ProgramArtifact,
 }
 
-/// Proving key for one [`Scheme`]. Public.
-#[derive(Clone, Debug)]
+impl CompiledCircuit {
+    pub fn from_nargo_json(json: &[u8]) -> Result<Self> {
+        let program: ProgramArtifact = serde_json::from_slice(json).map_err(Error::InvalidCompiledCircuit)?;
+        let scheme = Scheme::from_circuit_abi(&program.abi)?;
+        Ok(Self { scheme, program })
+    }
+
+    pub fn prepare(self) -> Result<(ProvingKey, VerifyingKey)> {
+        let proof_scheme = ProveKitOperation::CircuitPreparation.run(|| NoirProofScheme::from_program(self.program))?;
+        Ok((
+            ProvingKey {
+                scheme: self.scheme,
+                prover: Prover::from_noir_proof_scheme(proof_scheme.clone()),
+            },
+            VerifyingKey {
+                scheme: self.scheme,
+                verifier: Verifier::from_noir_proof_scheme(proof_scheme),
+            },
+        ))
+    }
+}
+
 pub struct ProvingKey {
     scheme: Scheme,
     prover: Prover,
 }
 
 impl ProvingKey {
-    /// The scheme this key proves.
     #[must_use]
     pub fn scheme(&self) -> Scheme {
         self.scheme
     }
 
-    /// Proves that `card` signed `challenge`, under `ca`: the key the card names, from
-    /// [`CaTable::lookup`](crate::CaTable::lookup). If the challenge asks for BIN attributes,
-    /// `bins` must be the table with its root; otherwise it is ignored.
-    ///
-    /// Blocking and CPU-bound. Runs on rayon's global thread pool. Clones the key.
-    ///
-    /// # Errors
-    ///
-    /// - [`Error::SchemeMismatch`]: `ca` or `card` is for another scheme.
-    /// - [`Error::CaKey`]: `ca` expired before the challenge's month.
-    /// - [`Error::Length`]: `issuer_pubkey_cert` or `icc_pubkey_cert` has the wrong length.
-    /// - [`Error::Card`]: the static data is too long, or, when BIN attributes are asked for,
-    ///   a certificate doesn't recover or the PAN has fewer than 12 digits.
-    /// - [`Error::BinTable`]: BIN attributes are asked for, but `bins` is `None` or has
-    ///   another root.
-    /// - [`Error::UnknownBin`]: no range of `bins` holds the card's PAN.
-    /// - [`Error::ProveKit`]: the inputs fail a circuit constraint, e.g. a certificate doesn't
-    ///   recover to a key of the scheme's width.
-    pub fn prove(&self, challenge: &Challenge<Received>, ca: &CaKey, card: &Card, bins: Option<&BinTable>) -> Result<Proof> {
-        for data in [ca.scheme(), card.scheme()] {
-            if data != self.scheme {
-                return Err(Error::SchemeMismatch { key: self.scheme, data });
-            }
-        }
-        ca.check(challenge.fields())?;
-        let scope = challenge.fields().scope();
-        let membership = match challenge.bin_root() {
-            None => Membership::empty(),
+    pub fn prove(&self, challenge: &Challenge<Received>, ca_key: &CaKey, card: &Card, bin_table: Option<&BinTable>) -> Result<Proof> {
+        self.scheme.check_matches_data(ca_key.scheme())?;
+        self.scheme.check_matches_data(card.scheme())?;
+        ca_key.check_not_expired(challenge.current_month())?;
+        let bin_membership = match challenge.bin_root() {
+            None => None,
             Some(root) => {
-                let table = bins.filter(|t| t.root() == root).ok_or(Error::BinTable("not the challenge's table"))?;
-                table.membership(pan::prefix(card, ca.modulus())?).ok_or(Error::UnknownBin)?
+                let bin_table = bin_table.filter(|bin_table| bin_table.root() == root).ok_or(Error::WrongBinTable)?;
+                Some(bin_table.membership(card.certificates().pan_prefix(ca_key)?).ok_or(Error::PanNotInBinTable)?)
             }
         };
-        let inputs = input_map(
-            self.prover.witness_generator.abi(),
-            self.scheme,
-            challenge.fields(),
-            ca.modulus(),
-            scope,
-            card,
-            &membership,
-        )?;
-        provekit(|| self.prover.clone().prove(inputs)).map(Proof)
+        let inputs = PublicInputs::new(self.prover.witness_generator.abi(), challenge, ca_key).with_card(card, bin_membership.as_ref())?;
+        ProveKitOperation::Proving.run(|| self.prover.clone().prove(inputs.into_input_map())).map(Proof)
     }
 
-    /// Serializes to ProveKit's `.pkp` format.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::ProveKit`]: encoding failed.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        provekit(|| serialize(&self.prover))
+        ProveKitOperation::Serialization.run(|| serialize(&self.prover))
     }
 
-    /// Deserializes the output of [`ProvingKey::to_bytes`] or of `provekit-cli prepare`
-    /// 1.0.x.
-    ///
-    /// # Errors
-    ///
-    /// - [`Error::ProveKit`]: not a ProveKit prover key of a compatible version.
-    /// - [`Error::UnknownCircuit`]: not a key for any [`Scheme`].
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        let prover: Prover = provekit(|| deserialize(bytes))?;
-        let scheme = Scheme::from_abi(prover.witness_generator.abi())?;
+        let prover: Prover = ProveKitOperation::Serialization.run(|| deserialize(bytes))?;
+        let scheme = Scheme::from_circuit_abi(prover.witness_generator.abi())?;
         Ok(Self { scheme, prover })
     }
 }
 
-/// Verifying key for one [`Scheme`]. Public.
-#[derive(Clone, Debug)]
 pub struct VerifyingKey {
     scheme: Scheme,
     verifier: Verifier,
 }
 
 impl VerifyingKey {
-    /// The scheme this key verifies.
     #[must_use]
     pub fn scheme(&self) -> Scheme {
         self.scheme
     }
 
-    /// Verifies that `proof` answers `challenge` under `ca`. `Ok` means accept, with what the
-    /// proof shows beyond the signature.
-    ///
-    /// Recognising a repeated nullifier is the caller's job, e.g. a unique database column.
-    ///
-    /// Consumes `challenge`, so it verifies at most one proof. Get `ca` from
-    /// [`CaTable::lookup`](crate::CaTable::lookup) with the RID and `8F` the prover sends.
-    ///
-    /// ProveKit checks a proof only against the public inputs inside it, so this function
-    /// first compares them with `challenge` and `ca`.
-    ///
-    /// # Errors
-    ///
-    /// - [`Error::SchemeMismatch`]: `ca` is for another scheme.
-    /// - [`Error::CaKey`]: `ca` expired before the challenge's month.
-    /// - [`Error::PublicInputsMismatch`]: the proof is for another challenge or CA key.
-    /// - [`Error::ProveKit`]: the proof is invalid.
-    pub fn verify(&self, challenge: Challenge<Issued>, ca: &CaKey, proof: &Proof) -> Result<Verified> {
-        if ca.scheme() != self.scheme {
-            return Err(Error::SchemeMismatch {
-                key: self.scheme,
-                data: ca.scheme(),
-            });
+    pub fn verify(&self, challenge: Challenge<Issued>, ca_key: &CaKey, proof: &Proof) -> Result<Verified> {
+        self.scheme.check_matches_data(ca_key.scheme())?;
+        ca_key.check_not_expired(challenge.current_month())?;
+
+        let expected_parameters = PublicInputs::new(&self.verifier.abi, &challenge, ca_key).to_fields()?;
+        let proof_public_inputs = &proof.0.public_inputs.0;
+        let (proof_parameters, proof_outputs) = proof_public_inputs
+            .split_at_checked(expected_parameters.len())
+            .ok_or(Error::PublicInputsMismatch)?;
+        if proof_parameters != expected_parameters {
+            return Err(Error::PublicInputsMismatch);
         }
-        let challenge = challenge.into_fields();
-        ca.check(&challenge)?;
-        let carried = &proof.0.public_inputs.0;
-        let expected = public_inputs(&self.verifier.abi, &public_input_map(self.scheme, &challenge, ca.modulus(), challenge.scope())?)?;
-        // `main`'s parameters, then its return value: the BIN attributes and the nullifier.
-        let (parameters, outputs) = carried.split_at_checked(expected.len()).ok_or(Error::PublicInputsMismatch)?;
-        let &[country, card_type, brand, commercial, nullifier] = outputs else {
+        let &[country, card_type, brand, commercial, nullifier] = proof_outputs else {
             return Err(Error::PublicInputsMismatch);
         };
-        if parameters != expected {
-            return Err(Error::PublicInputsMismatch);
-        }
-        let disclosure = challenge.bin.map(|(_, d)| d).unwrap_or_default();
-        let bin = Disclosed::from_outputs(disclosure, [country, card_type, brand, commercial]).ok_or(Error::PublicInputsMismatch)?;
-        // A `Verifier` is consumed by one verification.
-        provekit(|| self.verifier.clone().verify(&proof.0))?;
+        let requested_attributes = challenge.into_requested_attributes().unwrap_or(RequestedAttributes::NONE);
+        let disclosed_attributes = DisclosedAttributes::from_circuit_outputs(requested_attributes, [country, card_type, brand, commercial])?;
+
+        ProveKitOperation::Verification.run(|| self.verifier.clone().verify(&proof.0))?;
         Ok(Verified {
-            nullifier: Nullifier::from_field(nullifier),
-            bin,
+            nullifier: Nullifier::from_circuit_output(nullifier),
+            disclosed_attributes,
         })
     }
 
-    /// Serializes to ProveKit's `.pkv` format.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::ProveKit`]: encoding failed.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        provekit(|| serialize(&self.verifier))
+        ProveKitOperation::Serialization.run(|| serialize(&self.verifier))
     }
 
-    /// Deserializes the output of [`VerifyingKey::to_bytes`] or of `provekit-cli prepare`
-    /// 1.0.x.
-    ///
-    /// # Errors
-    ///
-    /// - [`Error::ProveKit`]: not a ProveKit verifier key of a compatible version.
-    /// - [`Error::UnknownCircuit`]: not a key for any [`Scheme`].
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        let verifier: Verifier = provekit(|| deserialize(bytes))?;
-        let scheme = Scheme::from_abi(&verifier.abi)?;
+        let verifier: Verifier = ProveKitOperation::Serialization.run(|| deserialize(bytes))?;
+        let scheme = Scheme::from_circuit_abi(&verifier.abi)?;
         Ok(Self { scheme, verifier })
     }
 }
 
-/// What a verified proof shows beyond the card's signature.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Debug)]
 pub struct Verified {
-    /// The card's nullifier at the challenge's origin and [`Context`](crate::Context).
     pub nullifier: Nullifier,
-    /// The BIN table attributes the challenge asked for.
-    pub bin: Disclosed,
+    pub disclosed_attributes: DisclosedAttributes,
 }
 
-/// A proof. Contains the public inputs and no card data.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct Proof(NoirProof);
 
 impl Proof {
-    /// Serializes to ProveKit's `.np` format. The bytes don't identify the scheme; send the
-    /// scheme separately.
-    ///
-    /// If `provekit-common` is built with debug assertions (the default in Cargo's `dev`
-    /// and `test` profiles), [`Proof::from_bytes`] fails on every proof. Disable them for
-    /// dependencies:
-    ///
-    /// ```toml
-    /// [profile.dev.package."*"]
-    /// debug-assertions = false
-    /// ```
-    ///
-    /// # Errors
-    ///
-    /// [`Error::ProveKit`]: encoding failed.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        provekit(|| serialize(&self.0))
+        ProveKitOperation::Serialization.run(|| serialize(&self.0))
     }
 
-    /// Deserializes the output of [`Proof::to_bytes`] or of `provekit-cli prove` 1.0.x.
-    /// Doesn't verify the proof.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::ProveKit`]: not a ProveKit proof of a compatible version.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        provekit(|| deserialize(bytes)).map(Self)
+        ProveKitOperation::Serialization
+            .run(|| {
+                UntrustedProofBytes(bytes).check_decompressed_byte_len()?;
+                deserialize(bytes)
+            })
+            .map(Self)
     }
 }
 
-/// Runs a ProveKit call, returning its panics as errors.
-fn provekit<T>(f: impl FnOnce() -> anyhow::Result<T>) -> Result<T> {
-    match catch_unwind(AssertUnwindSafe(f)) {
-        Ok(result) => Ok(result?),
-        Err(payload) => {
-            let message = payload
-                .downcast_ref::<&str>()
-                .map(ToString::to_string)
-                .or_else(|| payload.downcast_ref::<String>().cloned())
-                .unwrap_or_default();
-            Err(Error::ProveKit(anyhow::anyhow!("ProveKit panicked: {message}")))
-        }
+struct UntrustedProofBytes<'a>(&'a [u8]);
+
+impl UntrustedProofBytes<'_> {
+    fn check_decompressed_byte_len(&self) -> anyhow::Result<()> {
+        let compressed = self.0.get(PROVEKIT_HEADER_BYTE_LEN..).context("the proof is truncated")?;
+        let mut decoder = zstd::Decoder::new(compressed)?;
+        decoder.window_log_max(DECOMPRESSED_PROOF_MAX_BYTE_LEN_LOG2)?;
+        let mut bounded_decoder = decoder.take(DECOMPRESSED_PROOF_MAX_BYTE_LEN.saturating_add(1));
+        let byte_len = io::copy(&mut bounded_decoder, &mut io::sink()).context("the proof does not decompress as zstd within the size limit")?;
+        ensure!(
+            byte_len <= DECOMPRESSED_PROOF_MAX_BYTE_LEN,
+            "the proof decompresses to more than {DECOMPRESSED_PROOF_MAX_BYTE_LEN} bytes"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ProveKitOperation {
+    CircuitPreparation,
+    Proving,
+    Verification,
+    Serialization,
+}
+
+impl ProveKitOperation {
+    fn run<T>(self, operation: impl FnOnce() -> anyhow::Result<T>) -> Result<T> {
+        catch_unwind(AssertUnwindSafe(operation))
+            .unwrap_or_else(|panic_payload| {
+                let message = panic_payload
+                    .downcast_ref::<&str>()
+                    .map(ToString::to_string)
+                    .or_else(|| panic_payload.downcast_ref::<String>().cloned())
+                    .unwrap_or_default();
+                Err(anyhow::anyhow!("ProveKit panicked: {message}"))
+            })
+            .map_err(|cause| match self {
+                Self::CircuitPreparation => Error::CircuitPreparation(cause),
+                Self::Proving => Error::Proving(cause),
+                Self::Verification => Error::InvalidProof(cause),
+                Self::Serialization => Error::Serialization(cause),
+            })
     }
 }

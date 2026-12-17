@@ -1,159 +1,198 @@
+use std::collections::HashSet;
+
 use serde_json::Value;
 use sha1::{Digest, Sha1};
 
 use crate::{
-    Challenge, Error, Result, Scheme,
-    challenge::Fields,
-    layout::{BITS_PER_BYTE, BYTE_TOP_BIT, RID_BYTE_LEN, RSA_EXPONENT},
+    Error, Result, Scheme, YearMonth,
+    layout::{BYTE_TOP_BIT, RID_BYTE_LEN, RSA_EXPONENT},
+    scheme::CA_PUBKEY_BYTE_LEN,
 };
 
-/// `YYYY-MM-DD`.
 const DATE_PART_DIGIT_COUNTS: [usize; 3] = [4, 2, 2];
-const MONTHS: std::ops::RangeInclusive<u8> = 1..=12;
+const DAYS: std::ops::RangeInclusive<u8> = 1..=31;
 
-/// Certification authority public keys the verifier trusts. Which keys, real or test, is
-/// the caller's choice: trusting a key whose private key is known, such as the synthetic
-/// test CA's, accepts forged proofs.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct CaTable {
-    keys: Vec<Entry>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Entry {
-    rid: [u8; RID_BYTE_LEN],
-    index: u8,
-    exponent: Vec<u8>,
-    modulus: Vec<u8>,
-    /// Year and month; valid until the end of that month.
-    expires: Option<(u16, u8)>,
+    entries: Vec<CaTableEntry>,
 }
 
 impl CaTable {
-    /// Parses a JSON table of CA public keys, a `keys` array, and checks each key's
-    /// checksum. Every key in it becomes trusted.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::CaTable`]: malformed, a checksum doesn't match, or two keys of the same
-    /// length share a RID and index.
     pub fn from_json(json: &[u8]) -> Result<Self> {
-        let doc: Value = serde_json::from_slice(json).map_err(|_| Error::CaTable("not JSON"))?;
-        let keys = doc
+        let document: Value = serde_json::from_slice(json).map_err(|_| Error::InvalidCaTable("not JSON"))?;
+        let entries = document
             .get("keys")
             .and_then(Value::as_array)
-            .ok_or(Error::CaTable("no keys array"))?
+            .ok_or(Error::InvalidCaTable("no keys array"))?
             .iter()
-            .map(parse_entry)
+            .map(CaTableEntry::from_json)
             .collect::<Result<Vec<_>>>()?;
-        for (i, a) in keys.iter().enumerate() {
-            if keys
-                .iter()
-                .skip(i.saturating_add(1))
-                .any(|b| (a.rid, a.index, a.modulus.len()) == (b.rid, b.index, b.modulus.len()))
-            {
-                return Err(Error::CaTable("two keys of the same length share a RID and index"));
-            }
+
+        let mut identities = HashSet::new();
+        if !entries
+            .iter()
+            .all(|entry| identities.insert((entry.rid, entry.ca_pubkey_index, entry.modulus.len())))
+        {
+            return Err(Error::InvalidCaTable("two keys of the same length share a RID and index"));
         }
-        Ok(Self { keys })
+        Ok(Self { entries })
     }
 
-    /// The key a card names by RID (the first 5 bytes of its AID) and CA Public Key Index
-    /// `8F`. The RID decides the [`Scheme`]; the key must be exactly the scheme's CA width
-    /// with exponent 3, and it must not expire before `challenge`'s month.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::CaKey`]: the RID is no scheme's, no such trusted key, or it fails a check.
-    pub fn lookup<S>(&self, challenge: &Challenge<S>, rid: [u8; RID_BYTE_LEN], index: u8) -> Result<CaKey> {
-        let scheme = Scheme::from_rid(rid).ok_or(Error::CaKey("the RID is no scheme's"))?;
-        let entry = self
-            .keys
+    pub fn lookup(&self, rid: [u8; RID_BYTE_LEN], ca_pubkey_index: u8) -> Result<CaKey> {
+        let scheme = Scheme::from_rid(rid).ok_or(Error::UnsupportedRid)?;
+        self.entries
             .iter()
-            .find(|e| e.rid == rid && e.index == index && e.exponent == [RSA_EXPONENT] && has_bits(&e.modulus, scheme.ca_pubkey_bit_len()))
-            .ok_or(Error::CaKey("no trusted key of the scheme's width and exponent 3 for this RID and index"))?;
-        let key = CaKey {
-            scheme,
-            modulus: entry.modulus.clone(),
-            expires: entry.expires,
-        };
-        key.check(challenge.fields())?;
-        Ok(key)
+            .filter(|entry| entry.rid == rid && entry.ca_pubkey_index == ca_pubkey_index && entry.exponent == [RSA_EXPONENT])
+            .find_map(|entry| {
+                Some(CaKey {
+                    scheme,
+                    modulus: CaModulus::from_be_bytes(&entry.modulus)?,
+                    expiry_month: entry.expiry_month,
+                })
+            })
+            .ok_or(Error::UntrustedCaKey)
     }
 }
 
-/// A trusted CA public key, from [`CaTable::lookup`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
+struct CaTableEntry {
+    rid: [u8; RID_BYTE_LEN],
+    ca_pubkey_index: u8,
+    exponent: Vec<u8>,
+    modulus: Vec<u8>,
+    expiry_month: Option<ExpiryMonth>,
+}
+
+impl CaTableEntry {
+    fn from_json(key: &Value) -> Result<Self> {
+        let decode_hex = |field: &'static str| -> Result<Vec<u8>> {
+            let hex = key.get(field).and_then(Value::as_str).ok_or(Error::InvalidCaTable("missing field"))?;
+            const_hex::decode(hex).map_err(|_| Error::InvalidCaTable("invalid hex"))
+        };
+        let rid: [u8; RID_BYTE_LEN] = decode_hex("rid")?.try_into().map_err(|_| Error::InvalidCaTable("RID is not 5 bytes"))?;
+        let [ca_pubkey_index]: [u8; 1] = decode_hex("index")?.try_into().map_err(|_| Error::InvalidCaTable("index is not 1 byte"))?;
+        let exponent = decode_hex("exponent")?;
+        let modulus = decode_hex("modulus")?;
+
+        let checksum = Sha1::new()
+            .chain_update(rid)
+            .chain_update([ca_pubkey_index])
+            .chain_update(&modulus)
+            .chain_update(&exponent)
+            .finalize();
+        if decode_hex("checksum")? != checksum.as_slice() {
+            return Err(Error::InvalidCaTable("checksum mismatch"));
+        }
+
+        let expiry_month = match key.get("expires") {
+            None | Some(Value::Null) => None,
+            Some(expires) => Some(
+                expires
+                    .as_str()
+                    .and_then(ExpiryMonth::from_iso_date)
+                    .ok_or(Error::InvalidCaTable("expires is not a YYYY-MM-DD date of the years 2000 to 2099"))?,
+            ),
+        };
+        Ok(Self {
+            rid,
+            ca_pubkey_index,
+            exponent,
+            modulus,
+            expiry_month,
+        })
+    }
+}
+
+#[derive(Debug)]
 pub struct CaKey {
     scheme: Scheme,
-    modulus: Vec<u8>,
-    expires: Option<(u16, u8)>,
+    modulus: CaModulus,
+    expiry_month: Option<ExpiryMonth>,
 }
 
 impl CaKey {
-    /// The scheme of the key's RID.
     #[must_use]
     pub fn scheme(&self) -> Scheme {
         self.scheme
     }
 
-    /// RSA modulus, big-endian.
-    #[must_use]
-    pub fn modulus(&self) -> &[u8] {
-        &self.modulus
+    pub(crate) fn modulus(&self) -> &[u8; CA_PUBKEY_BYTE_LEN] {
+        &self.modulus.0
     }
 
-    /// Repeated by `prove` and `verify`, which may get a key looked up for another challenge.
-    pub(crate) fn check(&self, challenge: &Fields) -> Result<()> {
-        if self.expires.is_some_and(|expires| expires < (challenge.today.year(), challenge.today.month())) {
-            return Err(Error::CaKey("the key expired before the challenge's month"));
+    pub(crate) fn check_not_expired(&self, current_month: YearMonth) -> Result<()> {
+        match self.expiry_month {
+            Some(expiry_month) if expiry_month.is_before(current_month) => Err(Error::ExpiredCaKey),
+            Some(_) | None => Ok(()),
         }
-        Ok(())
     }
 }
 
-/// Exactly `bits` long, as the circuit requires; `bits` is a multiple of 8.
-fn has_bits(modulus: &[u8], bits: usize) -> bool {
-    modulus.len() == bits / BITS_PER_BYTE && modulus.first().is_some_and(|&b| b & BYTE_TOP_BIT != 0)
+#[derive(Debug)]
+struct CaModulus([u8; CA_PUBKEY_BYTE_LEN]);
+
+impl CaModulus {
+    fn from_be_bytes(bytes: &[u8]) -> Option<Self> {
+        let bytes: [u8; CA_PUBKEY_BYTE_LEN] = bytes.try_into().ok()?;
+        let [most_significant_byte, ..] = bytes;
+        (most_significant_byte & BYTE_TOP_BIT != 0).then_some(Self(bytes))
+    }
 }
 
-fn parse_entry(key: &Value) -> Result<Entry> {
-    let hex = |field: &'static str| -> Result<Vec<u8>> {
-        let s = key.get(field).and_then(Value::as_str).ok_or(Error::CaTable("missing field"))?;
-        const_hex::decode(s).map_err(|_| Error::CaTable("invalid hex"))
-    };
-    let rid: [u8; RID_BYTE_LEN] = hex("rid")?.try_into().map_err(|_| Error::CaTable("RID is not 5 bytes"))?;
-    let [index]: [u8; 1] = hex("index")?.try_into().map_err(|_| Error::CaTable("index is not 1 byte"))?;
-    let exponent = hex("exponent")?;
-    let modulus = hex("modulus")?;
+#[derive(Clone, Copy, Debug)]
+struct ExpiryMonth(YearMonth);
 
-    let digest = Sha1::new()
-        .chain_update(rid)
-        .chain_update([index])
-        .chain_update(&modulus)
-        .chain_update(&exponent)
-        .finalize();
-    if hex("checksum")? != digest.as_slice() {
-        return Err(Error::CaTable("checksum mismatch"));
+impl ExpiryMonth {
+    fn from_iso_date(date: &str) -> Option<Self> {
+        let parts: Vec<&str> = date.split('-').collect();
+        let &[year, month, day] = parts.as_slice() else {
+            return None;
+        };
+        let has_only_digits = parts.iter().all(|part| part.bytes().all(|byte| byte.is_ascii_digit()));
+        if !has_only_digits || [year, month, day].map(str::len) != DATE_PART_DIGIT_COUNTS || !DAYS.contains(&day.parse().ok()?) {
+            return None;
+        }
+        YearMonth::new(year.parse().ok()?, month.parse().ok()?).ok().map(Self)
     }
 
-    let expires = match key.get("expires") {
-        None | Some(Value::Null) => None,
-        Some(v) => Some(v.as_str().and_then(parse_year_month).ok_or(Error::CaTable("expires is not YYYY-MM-DD"))?),
-    };
-    Ok(Entry {
-        rid,
-        index,
-        exponent,
-        modulus,
-        expires,
-    })
+    fn is_before(self, current_month: YearMonth) -> bool {
+        self.0 < current_month
+    }
 }
 
-fn parse_year_month(date: &str) -> Option<(u16, u8)> {
-    let mut parts = date.split('-');
-    let (year, month, day) = (parts.next()?, parts.next()?, parts.next()?);
-    let valid = parts.next().is_none() && [year.len(), month.len(), day.len()] == DATE_PART_DIGIT_COUNTS && day.bytes().all(|b| b.is_ascii_digit());
-    let (year, month) = (year.parse().ok()?, month.parse().ok()?);
-    (valid && MONTHS.contains(&month)).then_some((year, month))
+#[cfg(test)]
+mod tests {
+    use super::{CaKey, CaModulus, ExpiryMonth};
+    use crate::{Error, Scheme, YearMonth, scheme::CA_PUBKEY_BYTE_LEN};
+
+    #[test]
+    fn key_is_valid_through_its_expiry_month() {
+        let key = CaKey {
+            scheme: Scheme::VisaFdda,
+            modulus: CaModulus([0xFF; CA_PUBKEY_BYTE_LEN]),
+            expiry_month: ExpiryMonth::from_iso_date("2026-09-15"),
+        };
+        assert!(key.expiry_month.is_some());
+        for (year, month) in [(2025, 12), (2026, 8), (2026, 9)] {
+            assert!(
+                YearMonth::new(year, month)
+                    .and_then(|current_month| key.check_not_expired(current_month))
+                    .is_ok()
+            );
+        }
+        for (year, month) in [(2026, 10), (2027, 1)] {
+            let outcome = YearMonth::new(year, month).and_then(|current_month| key.check_not_expired(current_month));
+            assert!(matches!(outcome, Err(Error::ExpiredCaKey)));
+        }
+    }
+
+    #[test]
+    fn key_without_an_expiry_month_does_not_expire() {
+        let key = CaKey {
+            scheme: Scheme::VisaFdda,
+            modulus: CaModulus([0xFF; CA_PUBKEY_BYTE_LEN]),
+            expiry_month: None,
+        };
+        assert!(YearMonth::new(2099, 12).and_then(|current_month| key.check_not_expired(current_month)).is_ok());
+    }
 }
