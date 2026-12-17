@@ -2,17 +2,17 @@ mod common;
 
 use std::collections::HashSet;
 
-use common::{ORIGIN, check, phone, setup, today};
+use common::{ORIGIN, current_month, prepare};
 use emv::{Challenge, Scheme};
 
 fn main() -> emv::Result<()> {
-    let (pk, vk, table) = setup(Scheme::VisaFdda)?;
+    let (phone, verifier) = prepare(Scheme::VisaFdda)?;
     let mut claimed = HashSet::new();
 
     for attempt in 1..=2 {
-        let challenge = Challenge::issue(ORIGIN, today()?)?;
-        let response = phone(&pk, &challenge.to_bytes(), ORIGIN)?;
-        let nullifier = check(&vk, &table, challenge, &response)?.nullifier;
+        let challenge = Challenge::issue(ORIGIN, current_month()?)?;
+        let response = phone.respond(&challenge.to_bytes(), ORIGIN)?;
+        let nullifier = verifier.check(challenge, &response)?.nullifier;
 
         let outcome = if claimed.insert(nullifier) {
             "✅ trial granted"
@@ -20,16 +20,19 @@ fn main() -> emv::Result<()> {
             "❗ refused: this card already claimed it"
         };
 
-        println!("attempt {attempt}: nullifier 0x{} {outcome}", const_hex::encode(nullifier.to_bytes()));
+        println!("attempt {attempt}: nullifier 0x{} {outcome}", const_hex::encode(nullifier.to_be_bytes()));
     }
 
-    let other = "other.example";
-    let challenge = Challenge::issue(other, today()?)?;
-    let response = phone(&pk, &challenge.to_bytes(), other)?;
-    let nullifier = check(&vk, &table, challenge, &response)?.nullifier;
+    let other_origin = "other.example";
+    let challenge = Challenge::issue(other_origin, current_month()?)?;
+    let response = phone.respond(&challenge.to_bytes(), other_origin)?;
+    let nullifier = verifier.check(challenge, &response)?.nullifier;
 
     assert!(!claimed.contains(&nullifier));
-    println!("{other}: nullifier 0x{}, unrelated to {ORIGIN}'s", const_hex::encode(nullifier.to_bytes()));
+    println!(
+        "{other_origin}: nullifier 0x{}, unrelated to {ORIGIN}'s",
+        const_hex::encode(nullifier.to_be_bytes())
+    );
 
     Ok(())
 }

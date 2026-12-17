@@ -5,7 +5,6 @@ pub(crate) const NIBBLES_PER_BYTE: usize = BITS_PER_BYTE / NIBBLE_BIT_LEN;
 pub(crate) const NIBBLE_MASK: u8 = (1 << NIBBLE_BIT_LEN) - 1;
 pub(crate) const BINARY_BASE: u64 = 2;
 pub(crate) const DECIMAL_BASE: u64 = 10;
-pub(crate) const MAX_DECIMAL_DIGIT: u64 = DECIMAL_BASE - 1;
 
 pub(crate) const RSA_EXPONENT: u8 = 3;
 pub(crate) const ISSUER_PUBKEY_REMAINDER_MAX_BYTE_LEN: usize = 36;

@@ -1,207 +1,241 @@
+use std::collections::BTreeMap;
+
 use acir::AcirField;
 use ark_bn254::Fr;
-use ark_ff::{BigInteger, PrimeField, Zero};
+use ark_ff::Zero;
 use noirc_abi::{Abi, AbiType, InputMap, input_parser::InputValue};
-use num_bigint::BigUint;
-use num_integer::Integer;
 use provekit_common::{FieldElement, NoirElement, utils::noir_to_native};
 
 use crate::{
-    Card, Certificates, Error, Result, Scheme,
-    bin_table::Membership,
-    challenge::Fields,
-    layout::{ICC_PUBKEY_REMAINDER_MAX_BYTE_LEN, ISSUER_PUBKEY_REMAINDER_MAX_BYTE_LEN},
+    BinRoot, CaKey, Card, Challenge, Error, RequestedAttributes, Result,
+    bin_table::{BinMembership, BinRange, TREE_DEPTH},
+    card::{Certificates, SchemeData},
+    field::ToBeByteArray,
+    layout::{BITS_PER_BYTE, ICC_PUBKEY_REMAINDER_MAX_BYTE_LEN, ISSUER_PUBKEY_REMAINDER_MAX_BYTE_LEN, RSA_EXPONENT},
+    scheme::CA_PUBKEY_BYTE_LEN,
 };
 
-const LIMB_BIT_LEN: usize = 120;
-const LIMB_BASE: u128 = 1 << LIMB_BIT_LEN;
+const LIMB_BYTE_LEN: usize = 15;
 
-pub(crate) fn public_input_map(scheme: Scheme, challenge: &Fields, ca_modulus: &[u8], scope: Fr) -> Result<InputMap> {
-    expect_len("ca_modulus", ca_modulus, scheme.ca_pubkey_byte_len())?;
-    let ca = BigUint::from_bytes_be(ca_modulus);
-
-    Ok(InputMap::from([
-        (
-            "trust_anchors".to_owned(),
-            record([
-                ("ca_modulus", limbs_value(limbs(&ca, scheme.ca_pubkey_bit_len())?)),
-                ("bin_root", native(challenge.bin.map_or_else(Fr::zero, |(root, _)| root.to_field()))),
-            ]),
-        ),
-        (
-            "challenge".to_owned(),
-            record([
-                ("nonce", bytes(&challenge.nonce)),
-                ("today_yymm", field(challenge.today.yymm().into())),
-                ("scope", native(scope)),
-                ("disclosure", field(challenge.bin.map_or(0, |(_, d)| d.bits()).into())),
-            ]),
-        ),
-    ]))
+pub(crate) struct PublicInputs<'abi> {
+    abi: &'abi Abi,
+    values: InputMap,
 }
 
-pub(crate) fn input_map(abi: &Abi, scheme: Scheme, challenge: &Fields, ca_modulus: &[u8], scope: Fr, card: &Card, bin: &Membership) -> Result<InputMap> {
-    let mut map = public_input_map(scheme, challenge, ca_modulus, scope)?;
-    map.insert("bin_membership".to_owned(), membership(bin));
-    let (issuer_cert, icc_cert) = (&card.certificates().issuer_pubkey_cert, &card.certificates().icc_pubkey_cert);
-    expect_len("issuer_pubkey_cert", issuer_cert, scheme.ca_pubkey_byte_len())?;
-    expect_len("icc_pubkey_cert", icc_cert, scheme.issuer_pubkey_byte_len())?;
-    let card = match card {
-        Card::VisaFdda(c) => record([
-            ("certificates", certificates(abi, scheme, &c.certificates)?),
-            ("signed_dynamic_app_data", bytes(&c.signed_dynamic_app_data)),
-            ("card_auth_related_data", bytes(&c.card_auth_related_data)),
-        ]),
-        Card::MastercardDda(c) => record([
-            ("certificates", certificates(abi, scheme, &c.certificates)?),
-            ("signed_dynamic_app_data", bytes(&c.signed_dynamic_app_data)),
-        ]),
-    };
-    map.insert("card".to_owned(), card);
-    Ok(map)
-}
-
-fn certificates(abi: &Abi, scheme: Scheme, c: &Certificates) -> Result<InputValue> {
-    expect_len("issuer_pubkey_remainder", &c.issuer_pubkey_remainder, scheme.issuer_pubkey_remainder_byte_len())?;
-    expect_len("icc_pubkey_remainder", &c.icc_pubkey_remainder, scheme.icc_pubkey_remainder_byte_len())?;
-    Ok(record([
-        ("issuer_pubkey_cert", bytes(&c.issuer_pubkey_cert)),
-        (
-            "issuer_pubkey_remainder",
-            bytes(&zero_padded(&c.issuer_pubkey_remainder, ISSUER_PUBKEY_REMAINDER_MAX_BYTE_LEN)),
-        ),
-        ("issuer_pubkey_exponent", field(c.issuer_pubkey_exponent.into())),
-        ("icc_pubkey_cert", bytes(&c.icc_pubkey_cert)),
-        (
-            "icc_pubkey_remainder",
-            bytes(&zero_padded(&c.icc_pubkey_remainder, ICC_PUBKEY_REMAINDER_MAX_BYTE_LEN)),
-        ),
-        ("icc_pubkey_exponent", field(c.icc_pubkey_exponent.into())),
-        ("static_data_to_authenticate", static_data(abi, &c.static_data_to_authenticate)?),
-    ]))
-}
-
-pub(crate) fn public_inputs(abi: &Abi, map: &InputMap) -> Result<Vec<FieldElement>> {
-    let mut out = Vec::new();
-    for p in abi.parameters.iter().filter(|p| p.is_public()) {
-        let value = map.get(&p.name).ok_or_else(|| unknown(abi))?;
-        flatten(value, &p.typ, &mut out).ok_or_else(|| unknown(abi))?;
-    }
-    Ok(out)
-}
-
-fn static_data(abi: &Abi, data: &[u8]) -> Result<InputValue> {
-    let capacity = static_data_capacity(abi)?;
-    let len = u128::try_from(data.len())
-        .ok()
-        .filter(|_| data.len() <= capacity)
-        .ok_or(Error::Card("static data exceeds the circuit's bound"))?;
-    Ok(record([("storage", bytes(&zero_padded(data, capacity))), ("len", field(len))]))
-}
-
-fn zero_padded(data: &[u8], len: usize) -> Vec<u8> {
-    let mut padded = data.to_vec();
-    padded.resize(len, 0);
-    padded
-}
-
-fn static_data_capacity(abi: &Abi) -> Result<usize> {
-    let card = abi.parameters.iter().find(|p| p.name == "card").map(|p| &p.typ);
-    match card
-        .and_then(|t| field_type(t, "certificates"))
-        .and_then(|t| field_type(t, "static_data_to_authenticate"))
-        .and_then(|t| field_type(t, "storage"))
-    {
-        Some(AbiType::Array { length, .. }) => usize::try_from(*length).ok(),
-        _ => None,
-    }
-    .ok_or_else(|| unknown(abi))
-}
-
-fn field_type<'a>(typ: &'a AbiType, name: &str) -> Option<&'a AbiType> {
-    match typ {
-        AbiType::Struct { fields, .. } => fields.iter().find(|(n, _)| n == name).map(|(_, t)| t),
-        _ => None,
-    }
-}
-
-fn unknown(abi: &Abi) -> Error {
-    Error::UnknownCircuit(abi.parameter_names().into_iter().cloned().collect())
-}
-
-fn flatten(value: &InputValue, typ: &AbiType, out: &mut Vec<FieldElement>) -> Option<()> {
-    match (value, typ) {
-        (InputValue::Field(f), _) => out.push(noir_to_native(*f)),
-        (InputValue::Vec(values), AbiType::Array { typ, .. }) => {
-            for v in values {
-                flatten(v, typ, out)?;
-            }
+impl<'abi> PublicInputs<'abi> {
+    pub(crate) fn new<State>(abi: &'abi Abi, challenge: &Challenge<State>, ca_key: &CaKey) -> Self {
+        let trust_anchors = CircuitValue::record([
+            ("ca_modulus", ModulusLimbs::from_be_bytes(ca_key.modulus()).into()),
+            ("bin_root", challenge.bin_root().map_or_else(Fr::zero, BinRoot::to_field).into()),
+        ]);
+        let requested_attributes = challenge.requested_attributes().unwrap_or(RequestedAttributes::NONE);
+        let challenge = CircuitValue::record([
+            ("nonce", challenge.nonce().as_slice().into()),
+            ("today_yymm", u64::from(challenge.current_month().yymm()).into()),
+            ("scope", challenge.scope().to_field().into()),
+            ("disclosure", u64::from(requested_attributes.bits()).into()),
+        ]);
+        Self {
+            abi,
+            values: InputMap::from([("trust_anchors".to_owned(), trust_anchors.0), ("challenge".to_owned(), challenge.0)]),
         }
-        (InputValue::Struct(values), AbiType::Struct { fields, .. }) => {
-            for (name, typ) in fields {
-                flatten(values.get(name)?, typ, out)?;
+    }
+
+    pub(crate) fn to_fields(&self) -> Result<Vec<FieldElement>> {
+        let public_abi = Abi {
+            parameters: self.abi.parameters.iter().filter(|parameter| parameter.is_public()).cloned().collect(),
+            return_type: None,
+            error_types: BTreeMap::new(),
+        };
+        let witness_map = public_abi.encode(&self.values, None).map_err(|_| self.unknown_circuit())?;
+        Ok(witness_map.into_iter().map(|(_, value)| noir_to_native(value)).collect())
+    }
+
+    pub(crate) fn with_card(mut self, card: &Card, bin_membership: Option<&BinMembership>) -> Result<ProverInputs> {
+        let card_type = CircuitType::of_card(self.abi).ok_or_else(|| self.unknown_circuit())?;
+        let certificates = ("certificates", self.certificates(card_type, card.certificates())?);
+        let signed_dynamic_app_data = ("signed_dynamic_app_data", card.signed_dynamic_app_data().into());
+        let card = match card.scheme_data() {
+            SchemeData::VisaFdda { card_auth_related_data } => {
+                let capacity = card_type
+                    .field("card_auth_related_data")
+                    .and_then(CircuitType::bounded_vec_capacity)
+                    .ok_or_else(|| self.unknown_circuit())?;
+                CircuitValue::record([
+                    certificates,
+                    signed_dynamic_app_data,
+                    (
+                        "card_auth_related_data",
+                        CircuitValue::bounded_vec(card_auth_related_data.as_bytes(), capacity)?,
+                    ),
+                ])
             }
-        }
-        _ => return None,
+            SchemeData::MastercardDda => CircuitValue::record([certificates, signed_dynamic_app_data]),
+        };
+        self.values.insert("card".to_owned(), card.0);
+        self.values.insert("bin_membership".to_owned(), CircuitValue::from(bin_membership).0);
+        Ok(ProverInputs(self.values))
     }
-    Some(())
-}
 
-fn limbs(n: &BigUint, bits: usize) -> Result<Vec<u128>> {
-    let too_wide = |_| Error::Card("modulus is wider than the circuit's");
-    let base = BigUint::from(LIMB_BASE);
-    let mut rest = n.clone();
-    let mut out = Vec::new();
-    for _ in 1..bits.div_ceil(LIMB_BIT_LEN) {
-        let (quotient, limb) = rest.div_rem(&base);
-        out.push(u128::try_from(limb).map_err(too_wide)?);
-        rest = quotient;
+    fn certificates(&self, card_type: CircuitType<'_>, certificates: &Certificates) -> Result<CircuitValue> {
+        let static_data_capacity = card_type
+            .field("certificates")
+            .and_then(|certificates_type| certificates_type.field("static_data_to_authenticate"))
+            .and_then(CircuitType::bounded_vec_capacity)
+            .ok_or_else(|| self.unknown_circuit())?;
+        Ok(CircuitValue::record([
+            ("issuer_pubkey_cert", certificates.issuer_pubkey_cert().into()),
+            (
+                "issuer_pubkey_remainder",
+                CircuitValue::zero_padded(certificates.issuer_pubkey_remainder(), ISSUER_PUBKEY_REMAINDER_MAX_BYTE_LEN),
+            ),
+            ("issuer_pubkey_exponent", u64::from(RSA_EXPONENT).into()),
+            ("icc_pubkey_cert", certificates.icc_pubkey_cert().into()),
+            (
+                "icc_pubkey_remainder",
+                CircuitValue::zero_padded(certificates.icc_pubkey_remainder(), ICC_PUBKEY_REMAINDER_MAX_BYTE_LEN),
+            ),
+            ("icc_pubkey_exponent", u64::from(RSA_EXPONENT).into()),
+            (
+                "static_data_to_authenticate",
+                CircuitValue::bounded_vec(certificates.static_data_to_authenticate(), static_data_capacity)?,
+            ),
+        ]))
     }
-    out.push(u128::try_from(rest).map_err(too_wide)?);
-    Ok(out)
-}
 
-fn expect_len(field: &'static str, bytes: &[u8], expected: usize) -> Result<()> {
-    if bytes.len() == expected {
-        Ok(())
-    } else {
-        Err(Error::Length {
-            field,
-            expected,
-            actual: bytes.len(),
-        })
+    fn unknown_circuit(&self) -> Error {
+        Error::UnknownCircuit(self.abi.parameter_names().into_iter().cloned().collect())
     }
 }
 
-fn membership(m: &Membership) -> InputValue {
-    record([
-        ("low", field(m.low.into())),
-        ("high", field(m.high.into())),
-        ("country", field(m.country.into())),
-        ("card_type", field(m.card_type.into())),
-        ("brand", field(m.brand.into())),
-        ("commercial", field(m.commercial.into())),
-        ("slot", field(m.slot.into())),
-        ("siblings", InputValue::Vec(m.siblings.iter().copied().map(native).collect())),
-    ])
+pub(crate) struct ProverInputs(InputMap);
+
+impl ProverInputs {
+    pub(crate) fn into_input_map(self) -> InputMap {
+        self.0
+    }
 }
 
-fn record<const N: usize>(fields: [(&str, InputValue); N]) -> InputValue {
-    InputValue::Struct(fields.into_iter().map(|(name, value)| (name.to_owned(), value)).collect())
+#[derive(Clone, Copy)]
+struct CircuitType<'abi>(&'abi AbiType);
+
+impl<'abi> CircuitType<'abi> {
+    fn of_card(abi: &'abi Abi) -> Option<Self> {
+        abi.parameters
+            .iter()
+            .find(|parameter| parameter.name == "card")
+            .map(|parameter| Self(&parameter.typ))
+    }
+
+    fn field(self, field_name: &str) -> Option<Self> {
+        let AbiType::Struct { fields, .. } = self.0 else {
+            return None;
+        };
+        fields.iter().find(|(name, _)| name == field_name).map(|(_, field_type)| Self(field_type))
+    }
+
+    fn bounded_vec_capacity(self) -> Option<usize> {
+        let AbiType::Array { length, .. } = self.field("storage")?.0 else {
+            return None;
+        };
+        usize::try_from(*length).ok()
+    }
 }
 
-fn field(v: u128) -> InputValue {
-    InputValue::Field(NoirElement::from(v))
+struct CircuitValue(InputValue);
+
+impl CircuitValue {
+    fn record<const FIELD_COUNT: usize>(fields: [(&str, Self); FIELD_COUNT]) -> Self {
+        Self(InputValue::Struct(fields.into_iter().map(|(name, value)| (name.to_owned(), value.0)).collect()))
+    }
+
+    fn zero_padded(bytes: &[u8], padded_byte_len: usize) -> Self {
+        let mut padded = bytes.to_vec();
+        padded.resize(padded_byte_len, 0);
+        padded.as_slice().into()
+    }
+
+    fn bounded_vec(bytes: &[u8], capacity: usize) -> Result<Self> {
+        let byte_len = u64::try_from(bytes.len())
+            .ok()
+            .filter(|_| bytes.len() <= capacity)
+            .ok_or(Error::InvalidCardData("variable-length data exceeds the circuit's bound"))?;
+        Ok(Self::record([("storage", Self::zero_padded(bytes, capacity)), ("len", byte_len.into())]))
+    }
 }
 
-fn native(f: Fr) -> InputValue {
-    InputValue::Field(NoirElement::from_be_bytes_reduce(&f.into_bigint().to_bytes_be()))
+impl From<u64> for CircuitValue {
+    fn from(number: u64) -> Self {
+        Self(InputValue::Field(number.into()))
+    }
 }
 
-fn bytes(b: &[u8]) -> InputValue {
-    InputValue::Vec(b.iter().map(|&x| field(x.into())).collect())
+impl From<Fr> for CircuitValue {
+    fn from(field: Fr) -> Self {
+        Self(InputValue::Field(NoirElement::from_be_bytes_reduce(&field.to_be_byte_array())))
+    }
 }
 
-fn limbs_value(limbs: Vec<u128>) -> InputValue {
-    InputValue::Vec(limbs.into_iter().map(field).collect())
+impl From<&[u8]> for CircuitValue {
+    fn from(bytes: &[u8]) -> Self {
+        bytes.iter().map(|&byte| u64::from(byte).into()).collect()
+    }
+}
+
+impl From<ModulusLimbs> for CircuitValue {
+    fn from(limbs: ModulusLimbs) -> Self {
+        limbs.0.into_iter().map(|limb| Self(InputValue::Field(limb.into()))).collect()
+    }
+}
+
+impl From<Option<&BinMembership>> for CircuitValue {
+    fn from(membership: Option<&BinMembership>) -> Self {
+        let range_number = |number_of: fn(&BinRange) -> u64| Self::from(membership.map_or(0, |membership| number_of(membership.range())));
+        let siblings = membership.map_or([Fr::zero(); TREE_DEPTH], |membership| *membership.siblings());
+        Self::record([
+            ("low", range_number(|range| range.low().to_u64())),
+            ("high", range_number(|range| range.high().to_u64())),
+            ("country", range_number(|range| range.attributes().country_code().to_u16().into())),
+            ("card_type", range_number(|range| range.attributes().card_type().code())),
+            ("brand", range_number(|range| range.attributes().brand_code().to_u8().into())),
+            ("commercial", range_number(|range| range.attributes().is_commercial().into())),
+            ("slot", membership.map_or_else(Fr::zero, |membership| membership.slot().to_field()).into()),
+            ("siblings", siblings.into_iter().map(Self::from).collect()),
+        ])
+    }
+}
+
+impl FromIterator<Self> for CircuitValue {
+    fn from_iter<Values: IntoIterator<Item = Self>>(values: Values) -> Self {
+        Self(InputValue::Vec(values.into_iter().map(|value| value.0).collect()))
+    }
+}
+
+struct ModulusLimbs(Vec<u128>);
+
+impl ModulusLimbs {
+    fn from_be_bytes(modulus: &[u8; CA_PUBKEY_BYTE_LEN]) -> Self {
+        let limb_of = |bytes: &[u8]| bytes.iter().fold(0, |limb: u128, &byte| (limb << BITS_PER_BYTE) | u128::from(byte));
+        Self(modulus.rchunks(LIMB_BYTE_LEN).map(limb_of).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CA_PUBKEY_BYTE_LEN, LIMB_BYTE_LEN, ModulusLimbs};
+
+    #[test]
+    fn modulus_limbs_start_with_the_least_significant() {
+        let mut modulus = [0; CA_PUBKEY_BYTE_LEN];
+        modulus[0] = 0xC0;
+        modulus[CA_PUBKEY_BYTE_LEN - LIMB_BYTE_LEN - 1] = 2;
+        modulus[CA_PUBKEY_BYTE_LEN - LIMB_BYTE_LEN] = 1;
+        modulus[CA_PUBKEY_BYTE_LEN - 1] = 3;
+
+        let limbs = ModulusLimbs::from_be_bytes(&modulus).0;
+
+        assert_eq!(limbs.len(), 17);
+        assert!(limbs.starts_with(&[(1 << 112) + 3, 2]));
+        assert_eq!(limbs.last(), Some(&(0xC0 << 56)));
+    }
 }

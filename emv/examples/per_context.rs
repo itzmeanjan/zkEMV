@@ -2,17 +2,17 @@ mod common;
 
 use std::collections::HashSet;
 
-use common::{ORIGIN, check, phone, setup, today};
+use common::{ORIGIN, current_month, prepare};
 use emv::{Challenge, Context, Scheme};
 
 fn main() -> emv::Result<()> {
-    let (pk, vk, table) = setup(Scheme::VisaFdda)?;
+    let (phone, verifier) = prepare(Scheme::VisaFdda)?;
     let mut voted = HashSet::new();
 
     for name in ["poll-2026-10", "poll-2026-10", "poll-2026-11"] {
-        let challenge = Challenge::issue(ORIGIN, today()?)?.with_context(Context::try_from(name)?);
-        let response = phone(&pk, &challenge.to_bytes(), ORIGIN)?;
-        let nullifier = check(&vk, &table, challenge, &response)?.nullifier;
+        let challenge = Challenge::issue(ORIGIN, current_month()?)?.with_context(Context::try_from(name)?);
+        let response = phone.respond(&challenge.to_bytes(), ORIGIN)?;
+        let nullifier = verifier.check(challenge, &response)?.nullifier;
 
         let outcome = if voted.insert((name, nullifier)) {
             "✅ vote counted"
@@ -20,7 +20,7 @@ fn main() -> emv::Result<()> {
             "❗ refused: this card already voted"
         };
 
-        println!("{name}: nullifier 0x{} {outcome}", const_hex::encode(nullifier.to_bytes()));
+        println!("{name}: nullifier 0x{} {outcome}", const_hex::encode(nullifier.to_be_bytes()));
     }
 
     Ok(())
