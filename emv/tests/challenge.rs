@@ -176,7 +176,7 @@ fn bin_root_must_be_a_field_element() {
 }
 
 trait AmbiguousWhenClone<Marker> {
-    const IS_NOT_CLONE: bool = true;
+    const IS_NOT_CLONE: () = ();
 }
 
 struct CloneMarker;
@@ -186,7 +186,7 @@ impl<Checked: Clone> AmbiguousWhenClone<CloneMarker> for Checked {}
 
 #[test]
 fn issued_challenge_is_not_clone() {
-    const { assert!(<Challenge<Issued> as AmbiguousWhenClone<_>>::IS_NOT_CLONE) }
+    const { <Challenge<Issued> as AmbiguousWhenClone<_>>::IS_NOT_CLONE }
 }
 
 #[test]
