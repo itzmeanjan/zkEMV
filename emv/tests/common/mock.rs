@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
-use emv::{CaKey, CaTable, Card, Challenge, DataObject, Received, Scheme, VISA_AMOUNT_AUTHORISED, VISA_CURRENCY_CODE};
+use emv::{CaKey, CaTable, Card, Challenge, DataObject, FDDA_AMOUNT_AUTHORISED, FDDA_CURRENCY_CODE, OdaMethod, Received};
 use num_bigint::BigUint;
-use serde_json::{Value, json};
+use serde_json::Value;
 use sha1::{Digest, Sha1};
 
 const RSA_EXPONENT: u8 = 3;
@@ -23,15 +23,39 @@ pub(crate) fn circuits_directory() -> String {
     std::env::var("ZKEMV_CIRCUITS").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../circuits").to_owned())
 }
 
-pub(crate) fn circuit_name(scheme: Scheme) -> &'static str {
-    match scheme {
-        Scheme::VisaFdda => "visa_fdda",
-        Scheme::MastercardDda => "mastercard_dda",
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum TestCircuit {
+    VisaFdda,
+    MastercardDda,
+}
+
+impl TestCircuit {
+    pub(crate) const ALL: [Self; 2] = [Self::VisaFdda, Self::MastercardDda];
+
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::VisaFdda => "visa_fdda",
+            Self::MastercardDda => "mastercard_dda",
+        }
+    }
+
+    pub(crate) const fn oda_method(self) -> OdaMethod {
+        match self {
+            Self::VisaFdda => OdaMethod::Fdda,
+            Self::MastercardDda => OdaMethod::Dda,
+        }
+    }
+
+    pub(crate) const fn rid(self) -> [u8; RID_BYTE_LEN] {
+        match self {
+            Self::VisaFdda => [0xA0, 0x00, 0x00, 0x00, 0x03],
+            Self::MastercardDda => [0xA0, 0x00, 0x00, 0x00, 0x04],
+        }
     }
 }
 
-pub(crate) fn compiled_circuit_json(scheme: Scheme) -> Vec<u8> {
-    let path = format!("{}/target/{}.json", circuits_directory(), circuit_name(scheme));
+pub(crate) fn compiled_circuit_json(circuit: TestCircuit) -> Vec<u8> {
+    let path = format!("{}/target/{}.json", circuits_directory(), circuit.name());
     std::fs::read(&path).unwrap_or_else(|error| panic!("{path}: {error}; run `nargo compile --workspace` in circuits/"))
 }
 
@@ -43,36 +67,24 @@ pub(crate) fn decode_hex(value: &Value) -> Vec<u8> {
     const_hex::decode(value.as_str().unwrap()).unwrap()
 }
 
-fn test_ca_keys() -> Vec<Value> {
-    let table = read_json(&format!("{}/fixtures/test-ca-keys.json", circuits_directory()));
-    table["keys"].as_array().unwrap().clone()
-}
-
-pub(crate) fn test_ca_key_json(scheme: Scheme) -> Value {
-    test_ca_keys().into_iter().find(|key| decode_hex(&key["rid"]) == scheme.rid()).unwrap()
-}
-
-pub(crate) fn ca_table_of(keys: &[Value]) -> CaTable {
-    CaTable::from_json(json!({ "keys": keys }).to_string().as_bytes()).unwrap()
+pub(crate) fn test_ca_keys_json() -> Value {
+    read_json(&format!("{}/fixtures/test-ca-keys.json", circuits_directory()))
 }
 
 pub(crate) fn test_ca_table() -> CaTable {
-    ca_table_of(&test_ca_keys())
-}
-
-pub(crate) fn trusted_ca_table(scheme: Scheme) -> CaTable {
-    ca_table_of(&[test_ca_key_json(scheme)])
+    CaTable::from_json(test_ca_keys_json().to_string().as_bytes()).unwrap()
 }
 
 pub(crate) struct MockTap {
+    pub(crate) circuit: TestCircuit,
     pub(crate) ca_key: CaKey,
     pub(crate) signed_record_template_values: Vec<Vec<u8>>,
     pub(crate) value_by_tag: HashMap<Vec<u8>, Vec<u8>>,
 }
 
 impl MockTap {
-    pub(crate) fn of_scheme(challenge: &Challenge<Received>, scheme: Scheme) -> Self {
-        Self::of_fixture(challenge, circuit_name(scheme))
+    pub(crate) fn of_circuit(challenge: &Challenge<Received>, circuit: TestCircuit) -> Self {
+        Self::of_fixture(challenge, circuit.name())
     }
 
     pub(crate) fn of_fixture(challenge: &Challenge<Received>, fixture: &str) -> Self {
@@ -90,22 +102,24 @@ impl MockTap {
         alter(&mut value_by_tag);
 
         let rid = decode_hex(&tap_json["selectedAid"])[..RID_BYTE_LEN].try_into().unwrap();
+        let circuit = TestCircuit::ALL.into_iter().find(|circuit| circuit.rid() == rid).unwrap();
         let ca_key = test_ca_table().lookup(rid, value_by_tag[&CA_PUBKEY_INDEX_TAG[..]][0]).unwrap();
 
-        let terminal_data = match ca_key.scheme() {
-            Scheme::VisaFdda => [
+        let terminal_data = match circuit.oda_method() {
+            OdaMethod::Fdda => [
                 &challenge.nonce()[..],
-                &VISA_AMOUNT_AUTHORISED,
-                &VISA_CURRENCY_CODE,
+                &FDDA_AMOUNT_AUTHORISED,
+                &FDDA_CURRENCY_CODE,
                 &value_by_tag[DataObject::CardAuthenticationRelatedData.tag()],
             ]
             .concat(),
-            Scheme::MastercardDda => challenge.nonce().to_vec(),
+            OdaMethod::Dda => challenge.nonce().to_vec(),
         };
         let signed_dynamic_app_data = value_by_tag.get_mut(DataObject::SignedDynamicApplicationData.tag()).unwrap();
         *signed_dynamic_app_data = resign(&tap_json["testIccKey"], signed_dynamic_app_data, &terminal_data);
 
         Self {
+            circuit,
             ca_key,
             signed_record_template_values: signed_record_template_values(&tap_json),
             value_by_tag,
@@ -113,7 +127,7 @@ impl MockTap {
     }
 
     pub(crate) fn card(&self) -> emv::Result<Card> {
-        Card::new(self.ca_key.scheme(), &self.signed_record_template_values, |object| {
+        Card::new(self.circuit.oda_method(), &self.signed_record_template_values, |object| {
             self.value_by_tag.get(object.tag()).cloned()
         })
     }

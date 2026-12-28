@@ -1,13 +1,11 @@
 use ark_bn254::Fr;
-use ark_ff::{PrimeField, Zero};
 
 use crate::{
     Context,
-    field::{Poseidon2Digest, ToBeByteArray},
+    field::{DomainSeparator, HashInput, LANE_BYTE_LEN, ToBeByteArray},
     layout::FIELD_BYTE_LEN,
 };
 
-const LANE_BYTE_LEN: usize = 31;
 const LANE_COUNT: usize = 6;
 const ICC_MODULUS_MAX_BYTE_LEN: usize = LANE_COUNT * LANE_BYTE_LEN;
 
@@ -62,45 +60,6 @@ impl Scope {
 
     pub(crate) fn to_field(self) -> Fr {
         self.0
-    }
-}
-
-#[derive(Clone, Copy)]
-struct DomainSeparator(&'static [u8]);
-
-impl DomainSeparator {
-    const NULLIFIER: Self = Self(b"zkEMV nullifier v1");
-    const SCOPE: Self = Self(b"zkEMV scope v1");
-}
-
-struct HashInput(Vec<Fr>);
-
-impl HashInput {
-    fn new(domain_separator: DomainSeparator) -> Self {
-        Self(vec![Fr::from_be_bytes_mod_order(domain_separator.0)])
-    }
-
-    fn with_field(mut self, field: Fr) -> Self {
-        self.0.push(field);
-        self
-    }
-
-    fn with_lanes(mut self, bytes: &[u8]) -> Self {
-        self.0.extend(bytes.chunks(LANE_BYTE_LEN).map(Fr::from_be_bytes_mod_order));
-        self
-    }
-
-    fn with_length_prefixed_lanes(self, bytes: &[u8]) -> Self {
-        self.with_field(Fr::from_be_bytes_mod_order(&bytes.len().to_be_bytes())).with_lanes(bytes)
-    }
-
-    fn zero_padded_to(mut self, field_count: usize) -> Self {
-        self.0.resize(field_count, Fr::zero());
-        self
-    }
-
-    fn digest(&self) -> Poseidon2Digest {
-        Poseidon2Digest::of(&self.0)
     }
 }
 

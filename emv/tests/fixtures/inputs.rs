@@ -1,4 +1,4 @@
-use emv::Scheme;
+use emv::OdaMethod;
 use num_bigint::BigUint;
 
 use crate::{
@@ -181,9 +181,9 @@ fn card(profile: &CardProfile, tap: &SyntheticTap) -> NoirStruct {
         ("certificates", NoirValue::Struct(certificates(tap))),
         ("signed_dynamic_app_data", NoirValue::Bytes(tap.value_or_empty("9F4B"))),
     ];
-    match profile.scheme {
-        Scheme::VisaFdda => fields.push(("card_auth_related_data", NoirValue::BoundedBytes(tap.value_or_empty("9F69")))),
-        Scheme::MastercardDda => {}
+    match profile.oda_method {
+        OdaMethod::Fdda => fields.push(("card_auth_related_data", NoirValue::BoundedBytes(tap.value_or_empty("9F69")))),
+        OdaMethod::Dda => {}
     }
     NoirStruct {
         type_name: CARD_TYPE_NAME,

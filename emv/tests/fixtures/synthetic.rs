@@ -1,6 +1,6 @@
 use std::{iter, path::Path};
 
-use emv::{Scheme, VISA_AMOUNT_AUTHORISED, VISA_CURRENCY_CODE};
+use emv::{FDDA_AMOUNT_AUTHORISED, FDDA_CURRENCY_CODE, OdaMethod};
 use serde::Serialize;
 
 use crate::{
@@ -143,8 +143,8 @@ impl SyntheticTap {
         let terminal = Terminal {
             ttq: [0x36, 0x00, 0x40, 0x00],
             country_code: [0x08, 0x40],
-            currency_code: VISA_CURRENCY_CODE,
-            amount_authorised: VISA_AMOUNT_AUTHORISED,
+            currency_code: FDDA_CURRENCY_CODE,
+            amount_authorised: FDDA_AMOUNT_AUTHORISED,
             nonce: random_bytes(rng, NONCE_BYTE_LEN),
         };
         let dynamic_data = DynamicData::generate(profile, &terminal, rng);
@@ -169,14 +169,14 @@ impl SyntheticTap {
             profile.dynamic_signature_source,
         ));
 
-        let fdda_length_bounds = match profile.scheme {
-            Scheme::VisaFdda => [
+        let fdda_length_bounds = match profile.oda_method {
+            OdaMethod::Fdda => [
                 ("SHORTEST", CARD_AUTH_RELATED_DATA_MIN_BYTE_LEN),
                 ("LONGEST", CARD_AUTH_RELATED_DATA_MAX_BYTE_LEN),
             ]
             .map(|(name, byte_len)| FddaLengthBound::new(name, byte_len, &dynamic_data.card_auth_related_data, sign))
             .into(),
-            Scheme::MastercardDda => Vec::new(),
+            OdaMethod::Dda => Vec::new(),
         };
 
         Self {
@@ -348,8 +348,8 @@ struct DynamicData {
 
 impl DynamicData {
     fn generate(profile: &CardProfile, terminal: &Terminal, rng: &mut Rng) -> Self {
-        match profile.scheme {
-            Scheme::VisaFdda => Self {
+        match profile.oda_method {
+            OdaMethod::Fdda => Self {
                 card_dynamic_number: random_bytes(rng, TRANSACTION_COUNTER_BYTE_LEN),
                 terminal_data: [&terminal.nonce[..], &terminal.amount_authorised, &terminal.currency_code].concat(),
                 card_auth_related_data: [
@@ -359,7 +359,7 @@ impl DynamicData {
                 ]
                 .concat(),
             },
-            Scheme::MastercardDda => Self {
+            OdaMethod::Dda => Self {
                 card_dynamic_number: random_bytes(rng, ICC_DYNAMIC_NUMBER_BYTE_LEN),
                 terminal_data: terminal.nonce.clone(),
                 card_auth_related_data: Vec::new(),
@@ -368,13 +368,13 @@ impl DynamicData {
     }
 
     fn elements(&self, profile: &CardProfile) -> Vec<Element> {
-        let mut elements = match profile.scheme {
-            Scheme::VisaFdda => vec![
+        let mut elements = match profile.oda_method {
+            OdaMethod::Fdda => vec![
                 Element::new("9F38", &const_hex::decode(VISA_PDOL).unwrap(), FROM_SELECT),
                 Element::new("9F69", &self.card_auth_related_data, FROM_GET_PROCESSING_OPTIONS),
                 Element::new("9F36", &self.card_dynamic_number, FROM_GET_PROCESSING_OPTIONS),
             ],
-            Scheme::MastercardDda => Vec::new(),
+            OdaMethod::Dda => Vec::new(),
         };
         if profile.signed_record.is_some() {
             elements.push(Element::new("9F4A", &AIP_TAG_LIST, FROM_READ_RECORD));

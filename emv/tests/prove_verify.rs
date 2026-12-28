@@ -2,15 +2,14 @@ use std::sync::OnceLock;
 
 use emv::{
     BinTable, BrandCode, CaKey, CaTable, Card, CardType, Challenge, CompiledCircuit, Context, CountryCode, DataObject, DisclosedAttributes, Error, Issued,
-    Nullifier, Proof, ProvingKey, Received, RequestedAttributes, Result, Scheme, Verified, VerifyingKey, YearMonth,
+    Nullifier, Proof, ProvingKey, ProvingKeys, Received, RequestedAttributes, Result, Verified, VerifyingKey, VerifyingKeys, YearMonth,
 };
 use provekit_common::{FieldElement, NoirProof, file};
 use serde_json::json;
-use sha1::{Digest, Sha1};
 
 mod common;
 use common::{
-    mock::{self, MockTap, circuit_name},
+    mock::{self, MockTap, TestCircuit},
     session::{ORIGIN, issue, issue_in_month, receive, receive_at, today},
 };
 
@@ -18,7 +17,8 @@ const VISA_WITH_STATIC_DATA_FIXTURE: &str = "visa_fdda_oda";
 const TEST_CA_KEY_INDEX: u8 = 0xEE;
 const OTHER_VISA_CA_KEY_INDEX: u8 = 0x09;
 const EXPIRING_MASTERCARD_CA_KEY_INDEX: u8 = 0x06;
-const UNSUPPORTED_RID: [u8; 5] = [0xA0, 0x00, 0x00, 0x00, 0x29];
+
+const CIRCUIT_ID_BYTE_LEN: usize = 32;
 
 const FIRST_NONCE_BYTE_OFFSET: usize = 0;
 const NONCE_BYTE_LEN: usize = 4;
@@ -35,12 +35,12 @@ const CIRCUIT_OUTPUT_COUNT: usize = 5;
 
 const STATIC_DATA_MAX_BYTE_LEN: usize = 256;
 
-struct PerScheme<Value> {
+struct PerCircuit<Value> {
     visa: OnceLock<Value>,
     mastercard: OnceLock<Value>,
 }
 
-impl<Value> PerScheme<Value> {
+impl<Value> PerCircuit<Value> {
     const fn new() -> Self {
         Self {
             visa: OnceLock::new(),
@@ -48,10 +48,10 @@ impl<Value> PerScheme<Value> {
         }
     }
 
-    fn get_or_init(&self, scheme: Scheme, init: impl FnOnce() -> Value) -> &Value {
-        match scheme {
-            Scheme::VisaFdda => &self.visa,
-            Scheme::MastercardDda => &self.mastercard,
+    fn get_or_init(&self, circuit: TestCircuit, init: impl FnOnce() -> Value) -> &Value {
+        match circuit {
+            TestCircuit::VisaFdda => &self.visa,
+            TestCircuit::MastercardDda => &self.mastercard,
         }
         .get_or_init(init)
     }
@@ -63,10 +63,10 @@ struct CircuitKeys {
 }
 
 impl CircuitKeys {
-    fn of(scheme: Scheme) -> &'static Self {
-        static KEYS: PerScheme<CircuitKeys> = PerScheme::new();
-        KEYS.get_or_init(scheme, || {
-            let (proving_key, verifying_key) = CompiledCircuit::from_nargo_json(&mock::compiled_circuit_json(scheme))
+    fn of(circuit: TestCircuit) -> &'static Self {
+        static KEYS: PerCircuit<CircuitKeys> = PerCircuit::new();
+        KEYS.get_or_init(circuit, || {
+            let (proving_key, verifying_key) = CompiledCircuit::from_nargo_json(&mock::compiled_circuit_json(circuit))
                 .unwrap()
                 .prepare()
                 .unwrap();
@@ -75,27 +75,26 @@ impl CircuitKeys {
                 proving_key: ProvingKey::from_bytes(&proving_key.to_bytes().unwrap()).unwrap(),
                 verifying_key: VerifyingKey::from_bytes(&verifying_key.to_bytes().unwrap()).unwrap(),
             };
-            assert_eq!(deserialized.proving_key.scheme(), scheme);
-            assert_eq!(deserialized.verifying_key.scheme(), scheme);
+            assert_eq!(deserialized.proving_key.circuit_id(), proving_key.circuit_id());
+            assert_eq!(deserialized.verifying_key.circuit_id(), proving_key.circuit_id());
+            assert_eq!(deserialized.proving_key.circuit_parameters(), proving_key.circuit_parameters());
+            assert_eq!(deserialized.verifying_key.circuit_parameters(), verifying_key.circuit_parameters());
             deserialized
         })
     }
 }
 
-struct StaleProof {
-    challenge: Challenge<Received>,
-    proof: Proof,
+fn proving_key_copy(circuit: TestCircuit) -> ProvingKey {
+    ProvingKey::from_bytes(&CircuitKeys::of(circuit).proving_key.to_bytes().unwrap()).unwrap()
 }
 
-impl StaleProof {
-    fn of(scheme: Scheme) -> &'static Self {
-        static PROOFS: PerScheme<StaleProof> = PerScheme::new();
-        PROOFS.get_or_init(scheme, || {
-            let challenge = receive(&issue());
-            let proof = prove(&challenge, scheme).unwrap();
-            Self { challenge, proof }
-        })
-    }
+fn verifying_key_copy(circuit: TestCircuit) -> VerifyingKey {
+    VerifyingKey::from_bytes(&CircuitKeys::of(circuit).verifying_key.to_bytes().unwrap()).unwrap()
+}
+
+fn stale_proof(circuit: TestCircuit) -> &'static Proof {
+    static PROOFS: PerCircuit<Proof> = PerCircuit::new();
+    PROOFS.get_or_init(circuit, || prove(&receive(&issue()), circuit).unwrap())
 }
 
 fn bin_table_json() -> Vec<u8> {
@@ -120,16 +119,16 @@ fn published_ca_table() -> CaTable {
     CaTable::from_json(&std::fs::read(path).unwrap()).unwrap()
 }
 
-fn published_ca_key(scheme: Scheme, index: u8) -> CaKey {
-    published_ca_table().lookup(scheme.rid(), index).unwrap()
+fn published_ca_key(circuit: TestCircuit, index: u8) -> CaKey {
+    published_ca_table().lookup(circuit.rid(), index).unwrap()
 }
 
-fn test_ca_key(scheme: Scheme) -> CaKey {
-    mock::test_ca_table().lookup(scheme.rid(), TEST_CA_KEY_INDEX).unwrap()
+fn test_ca_key(circuit: TestCircuit) -> CaKey {
+    mock::test_ca_table().lookup(circuit.rid(), TEST_CA_KEY_INDEX).unwrap()
 }
 
-fn test_card(challenge: &Challenge<Received>, scheme: Scheme) -> Card {
-    MockTap::of_scheme(challenge, scheme).card().unwrap()
+fn test_card(challenge: &Challenge<Received>, circuit: TestCircuit) -> Card {
+    MockTap::of_circuit(challenge, circuit).card().unwrap()
 }
 
 fn fixture_icc_modulus(fixture: &str) -> Vec<u8> {
@@ -145,44 +144,52 @@ fn issue_requesting(attributes: RequestedAttributes) -> Challenge<Issued> {
     issue().request_attributes(bin_table().root(), attributes)
 }
 
-fn prove(challenge: &Challenge<Received>, scheme: Scheme) -> Result<Proof> {
-    let card = test_card(challenge, scheme);
-    let proof = CircuitKeys::of(scheme)
+fn prove(challenge: &Challenge<Received>, circuit: TestCircuit) -> Result<Proof> {
+    let card = test_card(challenge, circuit);
+    let proof = CircuitKeys::of(circuit)
         .proving_key
-        .prove(challenge, &test_ca_key(scheme), &card, Some(bin_table()))?;
+        .prove(challenge, &test_ca_key(circuit), &card, Some(bin_table()))?;
     Proof::from_bytes(&proof.to_bytes()?)
 }
 
 fn prove_tap_without_bin_table(challenge: &Challenge<Received>, tap: &MockTap) -> Result<Proof> {
-    CircuitKeys::of(tap.ca_key.scheme())
+    CircuitKeys::of(tap.circuit)
         .proving_key
         .prove(challenge, &tap.ca_key, &tap.card().unwrap(), None)
 }
 
-fn verify(issued: Challenge<Issued>, scheme: Scheme, proof: &Proof) -> Result<Verified> {
-    let ca_key = mock::trusted_ca_table(scheme).lookup_by_proof(proof)?;
-    CircuitKeys::of(scheme).verifying_key.verify(issued, &ca_key, proof)
+fn verify(issued: Challenge<Issued>, circuit: TestCircuit, proof: &Proof) -> Result<Verified> {
+    let ca_key = mock::test_ca_table().lookup_by_proof(proof)?;
+    CircuitKeys::of(circuit).verifying_key.verify(issued, &ca_key, proof)
 }
 
-fn prove_and_verify(issued: Challenge<Issued>, scheme: Scheme) -> Verified {
-    let proof = prove(&receive(&issued), scheme).unwrap();
-    verify(issued, scheme, &proof).unwrap()
+fn prove_and_verify(issued: Challenge<Issued>, circuit: TestCircuit) -> Verified {
+    let proof = prove(&receive(&issued), circuit).unwrap();
+    verify(issued, circuit, &proof).unwrap()
 }
 
-fn nullifier_from_proof(issued: Challenge<Issued>, scheme: Scheme) -> Nullifier {
-    prove_and_verify(issued, scheme).nullifier
+fn nullifier_from_proof(issued: Challenge<Issued>, circuit: TestCircuit) -> Nullifier {
+    prove_and_verify(issued, circuit).nullifier
 }
 
 fn forged(proof: &Proof, alter_public_inputs: impl FnOnce(&mut [FieldElement])) -> Proof {
-    let mut forged: NoirProof = file::deserialize(&proof.to_bytes().unwrap()).unwrap();
+    let bytes = proof.to_bytes().unwrap();
+    let (circuit_id, noir_proof) = bytes.split_at(CIRCUIT_ID_BYTE_LEN);
+    let mut forged: NoirProof = file::deserialize(noir_proof).unwrap();
     alter_public_inputs(&mut forged.public_inputs.0);
-    Proof::from_bytes(&file::serialize(&forged).unwrap()).unwrap()
+    Proof::from_bytes(&[circuit_id, &file::serialize(&forged).unwrap()].concat()).unwrap()
+}
+
+fn with_circuit_id(proof: &Proof, circuit_id: [u8; CIRCUIT_ID_BYTE_LEN]) -> Proof {
+    let mut bytes = proof.to_bytes().unwrap();
+    bytes[..CIRCUIT_ID_BYTE_LEN].copy_from_slice(&circuit_id);
+    Proof::from_bytes(&bytes).unwrap()
 }
 
 #[test]
 fn fresh_challenge_proves_and_verifies() {
-    for scheme in Scheme::ALL {
-        prove_and_verify(issue(), scheme);
+    for circuit in TestCircuit::ALL {
+        prove_and_verify(issue(), circuit);
     }
 }
 
@@ -194,11 +201,11 @@ fn visa_card_with_static_data_proves_and_verifies() {
     let tap = MockTap::of_fixture(&received, VISA_WITH_STATIC_DATA_FIXTURE);
     assert!(!tap.signed_record_template_values.concat().is_empty());
 
-    let proof = CircuitKeys::of(Scheme::VisaFdda)
+    let proof = CircuitKeys::of(TestCircuit::VisaFdda)
         .proving_key
         .prove(&received, &tap.ca_key, &tap.card().unwrap(), Some(bin_table()))
         .unwrap();
-    let verified = verify(issued, Scheme::VisaFdda, &proof).unwrap();
+    let verified = verify(issued, TestCircuit::VisaFdda, &proof).unwrap();
     assert_eq!(verified.nullifier, expected_nullifier);
     assert_eq!(
         verified.disclosed_attributes,
@@ -213,22 +220,22 @@ fn visa_card_with_static_data_proves_and_verifies() {
 
 #[test]
 fn nullifier_is_the_cards_at_the_origin_and_context() {
-    for scheme in Scheme::ALL {
+    for circuit in TestCircuit::ALL {
         for issued in [issue(), issue_in_context("poll-a")] {
-            let expected = issued.nullifier_of(&fixture_icc_modulus(circuit_name(scheme))).unwrap();
-            assert_eq!(nullifier_from_proof(issued, scheme), expected);
+            let expected = issued.nullifier_of(&fixture_icc_modulus(circuit.name())).unwrap();
+            assert_eq!(nullifier_from_proof(issued, circuit), expected);
         }
     }
 }
 
 #[test]
 fn nullifier_repeats_only_within_a_context() {
-    let without_context = nullifier_from_proof(issue(), Scheme::VisaFdda);
-    assert_eq!(nullifier_from_proof(issue(), Scheme::VisaFdda), without_context);
+    let without_context = nullifier_from_proof(issue(), TestCircuit::VisaFdda);
+    assert_eq!(nullifier_from_proof(issue(), TestCircuit::VisaFdda), without_context);
 
-    let poll_a = nullifier_from_proof(issue_in_context("poll-a"), Scheme::VisaFdda);
-    let poll_b = nullifier_from_proof(issue_in_context("poll-b"), Scheme::VisaFdda);
-    assert_eq!(nullifier_from_proof(issue_in_context("poll-a"), Scheme::VisaFdda), poll_a);
+    let poll_a = nullifier_from_proof(issue_in_context("poll-a"), TestCircuit::VisaFdda);
+    let poll_b = nullifier_from_proof(issue_in_context("poll-b"), TestCircuit::VisaFdda);
+    assert_eq!(nullifier_from_proof(issue_in_context("poll-a"), TestCircuit::VisaFdda), poll_a);
     assert_ne!(poll_a, poll_b);
     assert_ne!(poll_a, without_context);
 }
@@ -236,8 +243,8 @@ fn nullifier_repeats_only_within_a_context() {
 #[test]
 fn proof_for_another_origin_is_rejected() {
     for issued in [issue(), issue_in_context("poll-a")] {
-        let proof = prove(&receive_at(&issued, "other.example"), Scheme::VisaFdda).unwrap();
-        let error = verify(issued, Scheme::VisaFdda, &proof).unwrap_err();
+        let proof = prove(&receive_at(&issued, "other.example"), TestCircuit::VisaFdda).unwrap();
+        let error = verify(issued, TestCircuit::VisaFdda, &proof).unwrap_err();
         assert!(matches!(error, Error::PublicInputsMismatch), "{error}");
     }
 }
@@ -245,11 +252,11 @@ fn proof_for_another_origin_is_rejected() {
 #[test]
 fn forged_nullifier_is_rejected() {
     let issued = issue();
-    let proof = prove(&receive(&issued), Scheme::VisaFdda).unwrap();
+    let proof = prove(&receive(&issued), TestCircuit::VisaFdda).unwrap();
     let forged_proof = forged(&proof, |public_inputs| {
         *public_inputs.last_mut().unwrap() += FieldElement::from(1u8);
     });
-    let error = verify(issued, Scheme::VisaFdda, &forged_proof).unwrap_err();
+    let error = verify(issued, TestCircuit::VisaFdda, &forged_proof).unwrap_err();
     assert!(matches!(error, Error::InvalidProof(_)), "{error}");
 }
 
@@ -257,18 +264,18 @@ fn forged_nullifier_is_rejected() {
 fn certificates_are_valid_through_their_expiry_month() {
     let expiry_month = YearMonth::new(2049, 12).unwrap();
     let month_after_expiry = YearMonth::new(2050, 1).unwrap();
-    for scheme in Scheme::ALL {
-        prove_and_verify(issue_in_month(expiry_month), scheme);
+    for circuit in TestCircuit::ALL {
+        prove_and_verify(issue_in_month(expiry_month), circuit);
 
-        let error = prove(&receive(&issue_in_month(month_after_expiry)), scheme).unwrap_err();
+        let error = prove(&receive(&issue_in_month(month_after_expiry)), circuit).unwrap_err();
         assert!(matches!(error, Error::Proving(_)), "{error}");
     }
 }
 
 #[test]
 fn proof_for_another_challenge_is_rejected() {
-    for scheme in Scheme::ALL {
-        let error = verify(issue(), scheme, &StaleProof::of(scheme).proof).unwrap_err();
+    for circuit in TestCircuit::ALL {
+        let error = verify(issue(), circuit, stale_proof(circuit)).unwrap_err();
         assert!(matches!(error, Error::PublicInputsMismatch), "{error}");
     }
 }
@@ -277,28 +284,28 @@ fn proof_for_another_challenge_is_rejected() {
 fn altered_challenge_is_rejected() {
     let altered_month = YearMonth::new(2026, 8).unwrap();
     let altered_year = YearMonth::new(2027, 9).unwrap();
-    for (scheme, altered_offset, prover_month) in [
-        (Scheme::VisaFdda, FIRST_NONCE_BYTE_OFFSET, today()),
-        (Scheme::VisaFdda, MONTH_OFFSET, altered_month),
-        (Scheme::MastercardDda, LAST_NONCE_BYTE_OFFSET, today()),
-        (Scheme::MastercardDda, YEAR_OFFSET, altered_year),
+    for (circuit, altered_offset, prover_month) in [
+        (TestCircuit::VisaFdda, FIRST_NONCE_BYTE_OFFSET, today()),
+        (TestCircuit::VisaFdda, MONTH_OFFSET, altered_month),
+        (TestCircuit::MastercardDda, LAST_NONCE_BYTE_OFFSET, today()),
+        (TestCircuit::MastercardDda, YEAR_OFFSET, altered_year),
     ] {
         let issued = issue();
         let mut bytes = issued.to_bytes();
         bytes[altered_offset] ^= 1;
         let altered = Challenge::from_bytes(&bytes, ORIGIN, prover_month).unwrap();
-        let proof = prove(&altered, scheme).unwrap();
-        let error = verify(issued, scheme, &proof).unwrap_err();
-        assert!(matches!(error, Error::PublicInputsMismatch), "{scheme:?} byte {altered_offset}: {error}");
+        let proof = prove(&altered, circuit).unwrap();
+        let error = verify(issued, circuit, &proof).unwrap_err();
+        assert!(matches!(error, Error::PublicInputsMismatch), "{circuit:?} byte {altered_offset}: {error}");
     }
 }
 
 #[test]
 fn other_ca_key_is_rejected() {
     let issued = issue();
-    let proof = prove(&receive(&issued), Scheme::VisaFdda).unwrap();
-    let other_ca_key = published_ca_key(Scheme::VisaFdda, OTHER_VISA_CA_KEY_INDEX);
-    let error = CircuitKeys::of(Scheme::VisaFdda)
+    let proof = prove(&receive(&issued), TestCircuit::VisaFdda).unwrap();
+    let other_ca_key = published_ca_key(TestCircuit::VisaFdda, OTHER_VISA_CA_KEY_INDEX);
+    let error = CircuitKeys::of(TestCircuit::VisaFdda)
         .verifying_key
         .verify(issued, &other_ca_key, &proof)
         .unwrap_err();
@@ -307,123 +314,177 @@ fn other_ca_key_is_rejected() {
 
 #[test]
 fn expired_ca_key_is_refused() {
-    let ca_key = published_ca_key(Scheme::MastercardDda, EXPIRING_MASTERCARD_CA_KEY_INDEX);
+    let ca_key = published_ca_key(TestCircuit::MastercardDda, EXPIRING_MASTERCARD_CA_KEY_INDEX);
     let month_after_expiry = YearMonth::new(2029, 1).unwrap();
-    let keys = CircuitKeys::of(Scheme::MastercardDda);
+    let keys = CircuitKeys::of(TestCircuit::MastercardDda);
 
     let error = keys
         .verifying_key
-        .verify(issue_in_month(month_after_expiry), &ca_key, &StaleProof::of(Scheme::MastercardDda).proof)
+        .verify(issue_in_month(month_after_expiry), &ca_key, stale_proof(TestCircuit::MastercardDda))
         .unwrap_err();
     assert!(matches!(error, Error::ExpiredCaKey), "{error}");
 
     let challenge = receive(&issue_in_month(month_after_expiry));
-    let card = test_card(&challenge, Scheme::MastercardDda);
+    let card = test_card(&challenge, TestCircuit::MastercardDda);
     let error = keys.proving_key.prove(&challenge, &ca_key, &card, None).unwrap_err();
     assert!(matches!(error, Error::ExpiredCaKey), "{error}");
 }
 
 #[test]
 fn proof_under_an_unknown_ca_modulus_is_rejected() {
-    for scheme in Scheme::ALL {
-        let error = published_ca_table().lookup_by_proof(&StaleProof::of(scheme).proof).unwrap_err();
+    for circuit in TestCircuit::ALL {
+        let error = published_ca_table().lookup_by_proof(stale_proof(circuit)).unwrap_err();
         assert!(matches!(error, Error::UntrustedCaKey), "{error}");
     }
 }
 
 #[test]
-fn proof_under_an_expired_ca_key_is_rejected() {
+fn proof_under_a_ca_modulus_expired_for_any_rid_is_rejected() {
     let issued = issue();
-    let proof = prove(&receive(&issued), Scheme::VisaFdda).unwrap();
-    let mut expired_key = mock::test_ca_key_json(Scheme::VisaFdda);
-    expired_key["expires"] = json!("2026-08-31");
+    let proof = prove(&receive(&issued), TestCircuit::VisaFdda).unwrap();
+    let mut table = mock::test_ca_keys_json();
+    table["keys"][0]["expires"] = json!("2026-08-31");
+    assert_eq!(table["keys"][0]["modulus"], table["keys"][1]["modulus"]);
+    assert!(table["keys"][1]["expires"].is_null());
 
-    let ca_key = mock::ca_table_of(&[expired_key]).lookup_by_proof(&proof).unwrap();
-    let error = CircuitKeys::of(Scheme::VisaFdda).verifying_key.verify(issued, &ca_key, &proof).unwrap_err();
+    let ca_key = CaTable::from_json(table.to_string().as_bytes()).unwrap().lookup_by_proof(&proof).unwrap();
+    let error = CircuitKeys::of(TestCircuit::VisaFdda)
+        .verifying_key
+        .verify(issued, &ca_key, &proof)
+        .unwrap_err();
     assert!(matches!(error, Error::ExpiredCaKey), "{error}");
 }
 
 #[test]
-fn proof_under_an_ambiguous_ca_modulus_is_rejected() {
-    for scheme in Scheme::ALL {
-        let error = mock::test_ca_table().lookup_by_proof(&StaleProof::of(scheme).proof).unwrap_err();
-        assert!(matches!(error, Error::AmbiguousCaKey), "{error}");
+fn circuit_id_is_the_same_for_each_preparation_and_different_for_each_circuit() {
+    let circuit_ids = TestCircuit::ALL.map(|circuit| {
+        let (proving_key, verifying_key) = CompiledCircuit::from_nargo_json(&mock::compiled_circuit_json(circuit))
+            .unwrap()
+            .prepare()
+            .unwrap();
+        assert_eq!(proving_key.circuit_id(), CircuitKeys::of(circuit).proving_key.circuit_id());
+        assert_eq!(verifying_key.circuit_id(), proving_key.circuit_id());
+        assert_eq!(stale_proof(circuit).circuit_id(), proving_key.circuit_id());
+        proving_key.circuit_id()
+    });
+    assert_ne!(circuit_ids[0], circuit_ids[1]);
+}
+
+#[test]
+fn proof_of_another_circuit_is_rejected() {
+    let issued = issue();
+    let visa_proof = prove(&receive(&issued), TestCircuit::VisaFdda).unwrap();
+    let error = verify(issued, TestCircuit::MastercardDda, &visa_proof).unwrap_err();
+    assert!(
+        matches!(error, Error::UnacceptedCircuit(circuit_id) if circuit_id == visa_proof.circuit_id()),
+        "{error}"
+    );
+}
+
+#[test]
+fn key_sets_select_the_circuit_of_the_card_and_of_the_proof() {
+    let proving_keys = ProvingKeys::new(TestCircuit::ALL.map(proving_key_copy)).unwrap();
+    let verifying_keys = VerifyingKeys::new(TestCircuit::ALL.map(verifying_key_copy)).unwrap();
+    for circuit in TestCircuit::ALL {
+        let issued = issue();
+        let received = receive(&issued);
+        let ca_key = test_ca_key(circuit);
+        let proof = proving_keys.prove(&received, &ca_key, &test_card(&received, circuit), None).unwrap();
+        assert_eq!(proof.circuit_id(), CircuitKeys::of(circuit).verifying_key.circuit_id());
+        verifying_keys.verify(issued, &ca_key, &proof).unwrap();
     }
 }
 
 #[test]
-fn ca_modulus_shared_with_an_unsupported_rid_is_not_ambiguous() {
-    let visa_key = mock::test_ca_key_json(Scheme::VisaFdda);
-    let checksum = Sha1::new()
-        .chain_update(UNSUPPORTED_RID)
-        .chain_update(mock::decode_hex(&visa_key["index"]))
-        .chain_update(mock::decode_hex(&visa_key["modulus"]))
-        .chain_update(mock::decode_hex(&visa_key["exponent"]))
-        .finalize();
-    let mut unsupported_key = visa_key.clone();
-    unsupported_key["rid"] = json!(const_hex::encode_upper(UNSUPPORTED_RID));
-    unsupported_key["checksum"] = json!(const_hex::encode_upper(checksum));
-
-    let ca_key = mock::ca_table_of(&[unsupported_key, visa_key])
-        .lookup_by_proof(&StaleProof::of(Scheme::VisaFdda).proof)
-        .unwrap();
-    assert_eq!(ca_key.scheme(), Scheme::VisaFdda);
+fn proving_keys_refuse_a_card_that_no_key_supports() {
+    let proving_keys = ProvingKeys::new([proving_key_copy(TestCircuit::VisaFdda)]).unwrap();
+    let challenge = receive(&issue());
+    let mastercard_card = test_card(&challenge, TestCircuit::MastercardDda);
+    let error = proving_keys
+        .prove(&challenge, &test_ca_key(TestCircuit::MastercardDda), &mastercard_card, None)
+        .unwrap_err();
+    assert!(
+        matches!(error, Error::UnsupportedCard(needed) if needed == mastercard_card.circuit_parameters()),
+        "{error}"
+    );
 }
 
 #[test]
-fn proof_is_rejected_by_other_schemes_key() {
+fn verifying_keys_reject_an_unknown_circuit_id() {
+    let verifying_keys = VerifyingKeys::new([verifying_key_copy(TestCircuit::VisaFdda)]).unwrap();
+    let ca_key = test_ca_key(TestCircuit::VisaFdda);
     let issued = issue();
-    let visa_proof = prove(&receive(&issued), Scheme::VisaFdda).unwrap();
-    let error = verify(issued, Scheme::MastercardDda, &visa_proof).unwrap_err();
+    let unknown_id_proof = with_circuit_id(&prove(&receive(&issued), TestCircuit::VisaFdda).unwrap(), [0xFF; CIRCUIT_ID_BYTE_LEN]);
+    for (challenge, proof) in [(issued, &unknown_id_proof), (issue(), stale_proof(TestCircuit::MastercardDda))] {
+        let error = verifying_keys.verify(challenge, &ca_key, proof).unwrap_err();
+        assert!(
+            matches!(error, Error::UnacceptedCircuit(circuit_id) if circuit_id == proof.circuit_id()),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn verifying_keys_reject_a_proof_with_the_id_of_another_accepted_circuit() {
+    let verifying_keys = VerifyingKeys::new(TestCircuit::ALL.map(verifying_key_copy)).unwrap();
+    let mastercard_circuit_id = CircuitKeys::of(TestCircuit::MastercardDda).verifying_key.circuit_id();
+    let issued = issue();
+    let visa_proof = prove(&receive(&issued), TestCircuit::VisaFdda).unwrap();
+    let relabelled_proof = with_circuit_id(&visa_proof, mastercard_circuit_id.to_be_bytes());
+    let error = verifying_keys
+        .verify(issued, &test_ca_key(TestCircuit::VisaFdda), &relabelled_proof)
+        .unwrap_err();
     assert!(matches!(error, Error::InvalidProof(_)), "{error}");
+}
+
+#[test]
+fn key_sets_refuse_a_second_key_for_one_circuit() {
+    let circuit = TestCircuit::VisaFdda;
+    let CircuitKeys { proving_key, verifying_key } = CircuitKeys::of(circuit);
+
+    let error = ProvingKeys::new([circuit, circuit].map(proving_key_copy)).err().unwrap();
+    assert!(
+        matches!(error, Error::DuplicateProvingKey(parameters) if parameters == proving_key.circuit_parameters()),
+        "{error}"
+    );
+    let error = VerifyingKeys::new([circuit, circuit].map(verifying_key_copy)).err().unwrap();
+    assert!(
+        matches!(error, Error::DuplicateVerifyingKey(circuit_id) if circuit_id == verifying_key.circuit_id()),
+        "{error}"
+    );
 }
 
 #[test]
 fn forged_nonce_is_rejected() {
     let issued = issue();
-    let stale_proof = &StaleProof::of(Scheme::MastercardDda).proof;
+    let stale_proof = stale_proof(TestCircuit::MastercardDda);
     let forged_proof = forged(stale_proof, |public_inputs| {
         for (input, nonce_byte) in public_inputs[NONCE_INPUT_OFFSET..].iter_mut().zip(issued.nonce()) {
             *input = FieldElement::from(nonce_byte);
         }
     });
-    let error = verify(issued, Scheme::MastercardDda, &forged_proof).unwrap_err();
+    let error = verify(issued, TestCircuit::MastercardDda, &forged_proof).unwrap_err();
     assert!(matches!(error, Error::InvalidProof(_)), "{error}");
 }
 
 #[test]
-fn ca_key_of_other_scheme_is_refused() {
-    let StaleProof { challenge, proof } = StaleProof::of(Scheme::MastercardDda);
-    let visa_keys = CircuitKeys::of(Scheme::VisaFdda);
-    let mastercard_keys = CircuitKeys::of(Scheme::MastercardDda);
-    let mastercard_ca_key = test_ca_key(Scheme::MastercardDda);
-    let visa_ca_key = published_ca_key(Scheme::VisaFdda, OTHER_VISA_CA_KEY_INDEX);
-    let mastercard_card = test_card(challenge, Scheme::MastercardDda);
-
-    for error in [
-        visa_keys.proving_key.prove(challenge, &mastercard_ca_key, &mastercard_card, None).unwrap_err(),
-        visa_keys.verifying_key.verify(issue(), &mastercard_ca_key, proof).unwrap_err(),
-        mastercard_keys.verifying_key.verify(issue(), &visa_ca_key, proof).unwrap_err(),
-    ] {
-        assert!(matches!(error, Error::SchemeMismatch { .. }), "{error}");
-    }
-}
-
-#[test]
-fn card_of_other_scheme_is_refused() {
+fn card_of_another_circuit_is_refused() {
     let challenge = receive(&issue());
-    let mastercard_card = test_card(&challenge, Scheme::MastercardDda);
-    let error = CircuitKeys::of(Scheme::VisaFdda)
+    let mastercard_card = test_card(&challenge, TestCircuit::MastercardDda);
+    let error = CircuitKeys::of(TestCircuit::VisaFdda)
         .proving_key
-        .prove(&challenge, &test_ca_key(Scheme::VisaFdda), &mastercard_card, None)
+        .prove(&challenge, &test_ca_key(TestCircuit::VisaFdda), &mastercard_card, None)
         .unwrap_err();
-    assert!(matches!(error, Error::SchemeMismatch { .. }), "{error}");
+    assert!(
+        matches!(error, Error::UnsupportedCard(needed) if needed == mastercard_card.circuit_parameters()),
+        "{error}"
+    );
 }
 
 #[test]
 fn tampered_card_cannot_be_proved() {
     let challenge = receive(&issue());
-    let mut tap = MockTap::of_scheme(&challenge, Scheme::VisaFdda);
+    let mut tap = MockTap::of_circuit(&challenge, TestCircuit::VisaFdda);
     let signature = tap.value_by_tag.get_mut(DataObject::SignedDynamicApplicationData.tag()).unwrap();
     let middle = signature.len() / 2;
     signature[middle] ^= 1;
@@ -433,8 +494,14 @@ fn tampered_card_cannot_be_proved() {
 
 #[test]
 fn malformed_bytes_are_errors() {
-    let proof = StaleProof::of(Scheme::VisaFdda).proof.to_bytes().unwrap();
-    for bytes in [&[][..], &[0; 64], &proof[..100]] {
+    let proof = stale_proof(TestCircuit::VisaFdda).to_bytes().unwrap();
+    for bytes in [
+        &[][..],
+        &[0; 64],
+        &proof[..CIRCUIT_ID_BYTE_LEN - 1],
+        &proof[..CIRCUIT_ID_BYTE_LEN],
+        &proof[..100],
+    ] {
         assert!(matches!(ProvingKey::from_bytes(bytes), Err(Error::Serialization(_))));
         assert!(matches!(VerifyingKey::from_bytes(bytes), Err(Error::Serialization(_))));
         assert!(matches!(Proof::from_bytes(bytes), Err(Error::Serialization(_))));
@@ -449,8 +516,8 @@ fn decompression_bomb_is_rejected() {
     const LARGEST_BOMB_BYTE_LEN: usize = 64 * MEBIBYTE;
     const COMPRESSED_BOMB_MAX_BYTE_LEN: usize = 10_000;
 
-    let proof = StaleProof::of(Scheme::VisaFdda).proof.to_bytes().unwrap();
-    let header = &proof[..PROVEKIT_HEADER_BYTE_LEN];
+    let proof = stale_proof(TestCircuit::VisaFdda).to_bytes().unwrap();
+    let header = &proof[..CIRCUIT_ID_BYTE_LEN + PROVEKIT_HEADER_BYTE_LEN];
     let decode = |compressed: Vec<u8>| Proof::from_bytes(&[header, &compressed].concat());
     let zeros = vec![0; LARGEST_BOMB_BYTE_LEN];
     let frame = |byte_len: usize| zstd::encode_all(&zeros[..byte_len], 0).unwrap();
@@ -469,9 +536,9 @@ fn decompression_bomb_is_rejected() {
 
 #[test]
 fn static_data_over_the_bound_is_an_error() {
-    for scheme in Scheme::ALL {
+    for circuit in TestCircuit::ALL {
         let challenge = receive(&issue());
-        let mut tap = MockTap::of_scheme(&challenge, scheme);
+        let mut tap = MockTap::of_circuit(&challenge, circuit);
         tap.signed_record_template_values = vec![vec![0; STATIC_DATA_MAX_BYTE_LEN + 1]];
         let error = prove_tap_without_bin_table(&challenge, &tap).unwrap_err();
         assert!(
@@ -482,8 +549,8 @@ fn static_data_over_the_bound_is_an_error() {
 }
 
 #[test]
-fn data_objects_of_the_wrong_length_do_not_make_a_card() {
-    let objects_of_any_scheme = [
+fn missing_data_objects_do_not_make_a_card() {
+    let objects_of_any_card = [
         DataObject::IssuerPublicKeyCertificate,
         DataObject::IssuerPublicKeyExponent,
         DataObject::IccPublicKeyCertificate,
@@ -492,23 +559,64 @@ fn data_objects_of_the_wrong_length_do_not_make_a_card() {
     ];
     let objects_of_mastercard = [DataObject::ApplicationInterchangeProfile, DataObject::IssuerPublicKeyRemainder];
     let challenge = receive(&issue());
-    for (scheme, objects) in [
-        (Scheme::VisaFdda, objects_of_any_scheme.to_vec()),
-        (Scheme::MastercardDda, [&objects_of_any_scheme[..], &objects_of_mastercard].concat()),
+    for (circuit, objects) in [
+        (TestCircuit::VisaFdda, objects_of_any_card.to_vec()),
+        (TestCircuit::MastercardDda, [&objects_of_any_card[..], &objects_of_mastercard].concat()),
     ] {
         for object in objects {
-            let mut tap = MockTap::of_scheme(&challenge, scheme);
-            tap.value_by_tag.get_mut(object.tag()).unwrap().push(0);
-            let error = tap.card().err().unwrap();
-            assert!(matches!(error, Error::WrongLength { .. }), "{scheme:?} {object}: {error}");
-
-            tap.value_by_tag.remove(object.tag());
+            let mut tap = MockTap::of_circuit(&challenge, circuit);
+            tap.value_by_tag.remove(object.tag()).unwrap();
             let error = tap.card().err().unwrap();
             assert!(
                 matches!(error, Error::MissingDataObject(missing) if missing.tag() == object.tag()),
-                "{scheme:?} {object}: {error}"
+                "{circuit:?} {object}: {error}"
             );
         }
+    }
+}
+
+#[test]
+fn data_objects_of_the_wrong_length_do_not_make_a_card() {
+    let challenge = receive(&issue());
+    for object in [
+        DataObject::IssuerPublicKeyExponent,
+        DataObject::IccPublicKeyExponent,
+        DataObject::ApplicationInterchangeProfile,
+        DataObject::IssuerPublicKeyRemainder,
+    ] {
+        let mut tap = MockTap::of_circuit(&challenge, TestCircuit::MastercardDda);
+        tap.value_by_tag.get_mut(object.tag()).unwrap().push(0);
+        let error = tap.card().err().unwrap();
+        assert!(matches!(error, Error::WrongLength { .. }), "{object}: {error}");
+    }
+}
+
+#[test]
+fn card_with_other_key_lengths_is_refused() {
+    let challenge = receive(&issue());
+    for signature in [
+        DataObject::IssuerPublicKeyCertificate,
+        DataObject::IccPublicKeyCertificate,
+        DataObject::SignedDynamicApplicationData,
+    ] {
+        let mut tap = MockTap::of_circuit(&challenge, TestCircuit::VisaFdda);
+        tap.value_by_tag.get_mut(signature.tag()).unwrap().push(0);
+        let error = prove_tap_without_bin_table(&challenge, &tap).unwrap_err();
+        assert!(matches!(error, Error::UnsupportedCard(_)), "{signature}: {error}");
+    }
+}
+
+#[test]
+fn circuit_parameters_are_read_from_the_circuit_and_from_the_card() {
+    let challenge = receive(&issue());
+    for (circuit, issuer_pubkey_byte_len, icc_pubkey_byte_len) in [(TestCircuit::VisaFdda, 176, 128), (TestCircuit::MastercardDda, 240, 144)] {
+        let parameters = CircuitKeys::of(circuit).proving_key.circuit_parameters();
+        assert_eq!(parameters.oda_method(), circuit.oda_method());
+        assert_eq!(parameters.ca_pubkey_byte_len(), 248);
+        assert_eq!(parameters.issuer_pubkey_byte_len(), issuer_pubkey_byte_len);
+        assert_eq!(parameters.icc_pubkey_byte_len(), icc_pubkey_byte_len);
+        assert_eq!(CircuitKeys::of(circuit).verifying_key.circuit_parameters(), parameters);
+        assert_eq!(test_card(&challenge, circuit).circuit_parameters(), parameters);
     }
 }
 
@@ -517,12 +625,12 @@ fn visa_cards_prove_with_card_auth_related_data_of_5_to_16_bytes() {
     for byte_len in [5, 6, 8, 16] {
         let issued = issue();
         let received = receive(&issued);
-        let tap = MockTap::altered_before_signing(&received, circuit_name(Scheme::VisaFdda), |value_by_tag| {
+        let tap = MockTap::altered_before_signing(&received, TestCircuit::VisaFdda.name(), |value_by_tag| {
             let card_auth_related_data = value_by_tag.get_mut(DataObject::CardAuthenticationRelatedData.tag()).unwrap();
             card_auth_related_data.resize(byte_len, 0xA5);
         });
         let proof = prove_tap_without_bin_table(&received, &tap).unwrap();
-        verify(issued, Scheme::VisaFdda, &proof).unwrap();
+        verify(issued, TestCircuit::VisaFdda, &proof).unwrap();
     }
 }
 
@@ -532,7 +640,7 @@ fn invalid_card_auth_related_data_does_not_make_a_card() {
     const WRONG_LENGTH: &str = "card authentication related data (9F69) must be 5 to 16 bytes";
     const WRONG_VERSION: &str = "the fDDA version in 9F69 must be 1";
 
-    let mut tap = MockTap::of_scheme(&receive(&issue()), Scheme::VisaFdda);
+    let mut tap = MockTap::of_circuit(&receive(&issue()), TestCircuit::VisaFdda);
     for (expected_reason, invalid) in [
         (WRONG_LENGTH, Vec::new()),
         (WRONG_LENGTH, vec![FDDA_VERSION; 4]),
@@ -560,7 +668,7 @@ fn unsupported_exponents_and_tag_lists_do_not_make_a_card() {
         (UNSUPPORTED_EXPONENT, DataObject::IccPublicKeyExponent, 5),
         (UNSUPPORTED_TAG_LIST, DataObject::StaticDataAuthenticationTagList, 0x57),
     ] {
-        let mut tap = MockTap::of_scheme(&challenge, Scheme::MastercardDda);
+        let mut tap = MockTap::of_circuit(&challenge, TestCircuit::MastercardDda);
         tap.value_by_tag.insert(object.tag().to_vec(), vec![unsupported_value]);
         let error = tap.card().err().unwrap();
         assert!(
@@ -572,9 +680,9 @@ fn unsupported_exponents_and_tag_lists_do_not_make_a_card() {
 
 #[test]
 fn bin_attributes_are_disclosed() {
-    for (scheme, expected_attributes, expected_brand_name) in [
+    for (circuit, expected_attributes, expected_brand_name) in [
         (
-            Scheme::VisaFdda,
+            TestCircuit::VisaFdda,
             DisclosedAttributes {
                 numeric_country_code: CountryCode::from_u16(999),
                 card_type: Some(CardType::Credit),
@@ -584,7 +692,7 @@ fn bin_attributes_are_disclosed() {
             "VISA",
         ),
         (
-            Scheme::MastercardDda,
+            TestCircuit::MastercardDda,
             DisclosedAttributes {
                 numeric_country_code: CountryCode::from_u16(998),
                 card_type: Some(CardType::Prepaid),
@@ -594,7 +702,7 @@ fn bin_attributes_are_disclosed() {
             "MASTERCARD",
         ),
     ] {
-        let disclosed = prove_and_verify(issue_requesting(RequestedAttributes::ALL), scheme).disclosed_attributes;
+        let disclosed = prove_and_verify(issue_requesting(RequestedAttributes::ALL), circuit).disclosed_attributes;
         assert_eq!(disclosed, expected_attributes);
         assert_eq!(bin_table().brand_name(disclosed.brand_code.unwrap()), Some(expected_brand_name));
     }
@@ -613,7 +721,7 @@ fn only_requested_attributes_are_disclosed() {
         ),
         (issue(), DisclosedAttributes::default()),
     ] {
-        assert_eq!(prove_and_verify(issued, Scheme::VisaFdda).disclosed_attributes, expected_attributes);
+        assert_eq!(prove_and_verify(issued, TestCircuit::VisaFdda).disclosed_attributes, expected_attributes);
     }
 }
 
@@ -621,10 +729,10 @@ fn only_requested_attributes_are_disclosed() {
 fn disclosure_needs_the_challenges_bin_table() {
     let prove_with_bin_table = |issued: &Challenge<Issued>, table: Option<&BinTable>| {
         let received = receive(issued);
-        let card = test_card(&received, Scheme::VisaFdda);
-        CircuitKeys::of(Scheme::VisaFdda)
+        let card = test_card(&received, TestCircuit::VisaFdda);
+        CircuitKeys::of(TestCircuit::VisaFdda)
             .proving_key
-            .prove(&received, &test_ca_key(Scheme::VisaFdda), &card, table)
+            .prove(&received, &test_ca_key(TestCircuit::VisaFdda), &card, table)
     };
     let other_table = bin_table_without_the_visa_range();
 
@@ -650,20 +758,20 @@ fn altered_disclosure_is_rejected() {
     let altered = Challenge::from_bytes(&bytes, ORIGIN, today()).unwrap();
     assert_eq!(altered.requested_attributes(), Some(RequestedAttributes::COUNTRY));
 
-    let proof = prove(&altered, Scheme::VisaFdda).unwrap();
-    let error = verify(issued, Scheme::VisaFdda, &proof).unwrap_err();
+    let proof = prove(&altered, TestCircuit::VisaFdda).unwrap();
+    let error = verify(issued, TestCircuit::VisaFdda, &proof).unwrap_err();
     assert!(matches!(error, Error::PublicInputsMismatch), "{error}");
 }
 
 #[test]
 fn forged_country_is_rejected() {
     let verify_forged_country = |issued: Challenge<Issued>, forged_country_code: u16| {
-        let proof = prove(&receive(&issued), Scheme::VisaFdda).unwrap();
+        let proof = prove(&receive(&issued), TestCircuit::VisaFdda).unwrap();
         let forged_proof = forged(&proof, |public_inputs| {
             let country_offset = public_inputs.len() - CIRCUIT_OUTPUT_COUNT;
             public_inputs[country_offset] = FieldElement::from(forged_country_code);
         });
-        verify(issued, Scheme::VisaFdda, &forged_proof).unwrap_err()
+        verify(issued, TestCircuit::VisaFdda, &forged_proof).unwrap_err()
     };
 
     let error = verify_forged_country(issue_requesting(RequestedAttributes::ALL), 840);

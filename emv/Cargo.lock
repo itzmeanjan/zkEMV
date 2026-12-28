@@ -1448,6 +1448,7 @@ dependencies = [
  "criterion",
  "getrandom 0.4.3",
  "num-bigint 0.5.1",
+ "postcard",
  "provekit-common",
  "provekit-prover",
  "provekit-r1cs-compiler",

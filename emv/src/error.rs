@@ -1,11 +1,17 @@
-use crate::{DataObject, Scheme};
+use crate::{CircuitId, CircuitParameters, DataObject};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("{key_scheme:?} key used with {data_scheme:?} data")]
-    SchemeMismatch { key_scheme: Scheme, data_scheme: Scheme },
+    #[error("no available proving key supports the card, which needs {0:?}")]
+    UnsupportedCard(CircuitParameters),
+
+    #[error("two proving keys support the same cards, which need {0:?}")]
+    DuplicateProvingKey(CircuitParameters),
+
+    #[error("two verifying keys are of the circuit {0}")]
+    DuplicateVerifyingKey(CircuitId),
 
     #[error("{year}-{month:02} is not a month of the years 2000 to 2099")]
     InvalidYearMonth { year: u16, month: u8 },
@@ -38,14 +44,8 @@ pub enum Error {
     #[error("invalid CA key table: {0}")]
     InvalidCaTable(&'static str),
 
-    #[error("the RID is of no supported scheme")]
-    UnsupportedRid,
-
     #[error("the CA key table has no key of the circuit's width and exponent 3 for this RID and index, or for this proof")]
     UntrustedCaKey,
-
-    #[error("the CA key table has more than one key with the proof's CA modulus")]
-    AmbiguousCaKey,
 
     #[error("the CA key expired before the challenge's month")]
     ExpiredCaKey,
@@ -58,6 +58,9 @@ pub enum Error {
 
     #[error("the BIN table has no range for the card's PAN")]
     PanNotInBinTable,
+
+    #[error("the verifier does not accept a proof of the circuit {0}")]
+    UnacceptedCircuit(CircuitId),
 
     #[error("the proof's public inputs are not this challenge and CA key")]
     PublicInputsMismatch,

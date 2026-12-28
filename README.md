@@ -29,6 +29,8 @@ Across the chain, it checks that the issuer identifier matches the PAN[^pan] pre
 
 `resources/data/certificate-authority-public-keys.json` holds scheme CA public keys, built from community-maintained lists[^emv-bertlv][^eftlab-ca-keys], keeping only keys whose published checksum verifies; not authoritative.
 The verifier picks the CA keys it trusts; a production deployment of verifier should trust only the official distribution of CA keys.
+The `emv` crate accepts a proof under any key in the CA key table of the verifier, whichever scheme owns the key, so that table must hold only the keys of the schemes that the verifier accepts.
+If a CA modulus occurs more than once in the table, its earliest expiry date applies.
 
 The scope sets what a verifier can recognise:
 
@@ -73,6 +75,17 @@ Visa fDDA signs the terminal data of Book C-3 table C-1[^9f69] in place of a DDO
 | `visa_fdda` | `circuits/visa/fdda` | `dda` | Visa fDDA | 1984 / 1408 / 1024 | `9F37 ‖ 9F02 ‖ 5F2A ‖ 9F69`[^9f69], where `9F02` and `5F2A` are zero |
 | `mastercard_dda` | `circuits/mastercard/dda` | `dda` | Mastercard DDA | 1984 / 1920 / 1152 | `9F37` |
 
+The `emv` crate describes a circuit by its ODA method and its key widths, not by the card network.
+Cards of one network can need different circuits.
+A new circuit for DDA or fDDA with other issuer or ICC key widths needs no change in the crate.
+
+- The prover holds a set of proving keys, and selects one by the ODA method and the key lengths of the card.
+- The prover sends the circuit identifier with the proof: the Poseidon2 hash of the verifying key of the circuit.
+- The verifier holds the set of verifying keys that it accepts, and selects one by the circuit identifier.
+
+The circuit identifier is only a hint, and it is not a public input.
+A false identifier does not help a malicious prover, because the proof must still verify with the selected verifying key.
+
 ## Prerequisites
 
 | Tool | Version | Needed for |
@@ -105,6 +118,7 @@ make examples
 ```
 
 Runs one example per scope on `visa_fdda` circuit, and one disclosing BIN table attributes on both circuits, with a mock card: a synthetic tap re-signed for each challenge under a test CA.
+In each example, the prover and the verifier hold the keys of both circuits.
 
 ## Benchmarks
 
@@ -192,6 +206,10 @@ The verifier learns:
 - That a genuine card signed its challenge nonce, and that none of its certificates has expired.
 - A deterministic scoped nullifier of the card, useful for the verifier to prevent replay attacks from malicious users.
 - Any of the additional card attributes the verifier asked to reveal, such as the issuer country, the card type or the brand.
+- The CA public key that certifies the card issuer, which reveals the card network.
+- The circuit identifier, which reveals the ODA method and the key lengths of the card.
+
+If the cards of one network need different circuits, the circuit identifier reveals more about a card than the CA public key alone.
 
 The phone on which the user tapped their card sees the PAN, the expiry dates, all certificates and the card-specific ICC public key.
 None of those need to be sent to the verifier.

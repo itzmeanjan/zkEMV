@@ -14,7 +14,8 @@ use provekit_r1cs_compiler::NoirProofSchemeBuilder;
 use provekit_verifier::Verify;
 
 use crate::{
-    BinTable, CaKey, Card, Challenge, DisclosedAttributes, Error, Issued, Nullifier, Received, RequestedAttributes, Result, Scheme, witness::PublicInputs,
+    BinTable, CaKey, Card, Challenge, CircuitId, CircuitParameters, DisclosedAttributes, Error, Issued, Nullifier, Received, RequestedAttributes, Result,
+    witness::PublicInputs,
 };
 
 #[cfg(panic = "abort")]
@@ -25,46 +26,58 @@ const DECOMPRESSED_PROOF_MAX_BYTE_LEN_LOG2: u32 = 21;
 const DECOMPRESSED_PROOF_MAX_BYTE_LEN: u64 = 1 << DECOMPRESSED_PROOF_MAX_BYTE_LEN_LOG2;
 
 pub struct CompiledCircuit {
-    scheme: Scheme,
+    circuit_parameters: CircuitParameters,
     program: ProgramArtifact,
 }
 
 impl CompiledCircuit {
     pub fn from_nargo_json(json: &[u8]) -> Result<Self> {
         let program: ProgramArtifact = serde_json::from_slice(json).map_err(Error::InvalidCompiledCircuit)?;
-        let scheme = Scheme::from_circuit_abi(&program.abi)?;
-        Ok(Self { scheme, program })
+        let circuit_parameters = CircuitParameters::from_circuit_abi(&program.abi)?;
+        Ok(Self { circuit_parameters, program })
     }
 
     pub fn prepare(self) -> Result<(ProvingKey, VerifyingKey)> {
         let proof_scheme = ProveKitOperation::CircuitPreparation.run(|| NoirProofScheme::from_program(self.program))?;
+        let prover = Prover::from_noir_proof_scheme(proof_scheme.clone());
+        let verifier = Verifier::from_noir_proof_scheme(proof_scheme);
+        let circuit_id = ProveKitOperation::Serialization.run(|| CircuitId::from_verifier(&verifier))?;
         Ok((
             ProvingKey {
-                scheme: self.scheme,
-                prover: Prover::from_noir_proof_scheme(proof_scheme.clone()),
+                circuit_id,
+                circuit_parameters: self.circuit_parameters,
+                prover,
             },
             VerifyingKey {
-                scheme: self.scheme,
-                verifier: Verifier::from_noir_proof_scheme(proof_scheme),
+                circuit_id,
+                circuit_parameters: self.circuit_parameters,
+                verifier,
             },
         ))
     }
 }
 
 pub struct ProvingKey {
-    scheme: Scheme,
+    circuit_id: CircuitId,
+    circuit_parameters: CircuitParameters,
     prover: Prover,
 }
 
 impl ProvingKey {
     #[must_use]
-    pub fn scheme(&self) -> Scheme {
-        self.scheme
+    pub fn circuit_id(&self) -> CircuitId {
+        self.circuit_id
+    }
+
+    #[must_use]
+    pub fn circuit_parameters(&self) -> CircuitParameters {
+        self.circuit_parameters
     }
 
     pub fn prove(&self, challenge: &Challenge<Received>, ca_key: &CaKey, card: &Card, bin_table: Option<&BinTable>) -> Result<Proof> {
-        self.scheme.check_matches_data(ca_key.scheme())?;
-        self.scheme.check_matches_data(card.scheme())?;
+        if card.circuit_parameters() != self.circuit_parameters {
+            return Err(Error::UnsupportedCard(card.circuit_parameters()));
+        }
         ca_key.check_not_expired(challenge.current_month())?;
         let bin_membership = match challenge.bin_root() {
             None => None,
@@ -74,33 +87,52 @@ impl ProvingKey {
             }
         };
         let inputs = PublicInputs::new(self.prover.witness_generator.abi(), challenge, ca_key).with_card(card, bin_membership.as_ref())?;
-        ProveKitOperation::Proving.run(|| self.prover.clone().prove(inputs.into_input_map())).map(Proof)
+        let noir_proof = ProveKitOperation::Proving.run(|| self.prover.clone().prove(inputs.into_input_map()))?;
+        Ok(Proof {
+            circuit_id: self.circuit_id,
+            noir_proof,
+        })
     }
 
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        ProveKitOperation::Serialization.run(|| serialize(&self.prover))
+        ProveKitOperation::Serialization.run(|| Ok(self.circuit_id.prepend_to(&serialize(&self.prover)?)))
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        let prover: Prover = ProveKitOperation::Serialization.run(|| deserialize(bytes))?;
-        let scheme = Scheme::from_circuit_abi(prover.witness_generator.abi())?;
-        Ok(Self { scheme, prover })
+        let (circuit_id, prover): (_, Prover) = ProveKitOperation::Serialization.run(|| {
+            let (circuit_id, prover_bytes) = CircuitId::split_from(bytes)?;
+            Ok((circuit_id, deserialize(prover_bytes)?))
+        })?;
+        let circuit_parameters = CircuitParameters::from_circuit_abi(prover.witness_generator.abi())?;
+        Ok(Self {
+            circuit_id,
+            circuit_parameters,
+            prover,
+        })
     }
 }
 
 pub struct VerifyingKey {
-    scheme: Scheme,
+    circuit_id: CircuitId,
+    circuit_parameters: CircuitParameters,
     verifier: Verifier,
 }
 
 impl VerifyingKey {
     #[must_use]
-    pub fn scheme(&self) -> Scheme {
-        self.scheme
+    pub fn circuit_id(&self) -> CircuitId {
+        self.circuit_id
+    }
+
+    #[must_use]
+    pub fn circuit_parameters(&self) -> CircuitParameters {
+        self.circuit_parameters
     }
 
     pub fn verify(&self, challenge: Challenge<Issued>, ca_key: &CaKey, proof: &Proof) -> Result<Verified> {
-        self.scheme.check_matches_data(ca_key.scheme())?;
+        if proof.circuit_id != self.circuit_id {
+            return Err(Error::UnacceptedCircuit(proof.circuit_id));
+        }
         ca_key.check_not_expired(challenge.current_month())?;
 
         let expected_parameters = PublicInputs::new(&self.verifier.abi, &challenge, ca_key).to_fields()?;
@@ -117,7 +149,7 @@ impl VerifyingKey {
         let requested_attributes = challenge.into_requested_attributes().unwrap_or(RequestedAttributes::NONE);
         let disclosed_attributes = DisclosedAttributes::from_circuit_outputs(requested_attributes, [country, card_type, brand, commercial])?;
 
-        ProveKitOperation::Verification.run(|| self.verifier.clone().verify(&proof.0))?;
+        ProveKitOperation::Verification.run(|| self.verifier.clone().verify(&proof.noir_proof))?;
         Ok(Verified {
             nullifier: Nullifier::from_circuit_output(nullifier),
             disclosed_attributes,
@@ -129,9 +161,16 @@ impl VerifyingKey {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        let verifier: Verifier = ProveKitOperation::Serialization.run(|| deserialize(bytes))?;
-        let scheme = Scheme::from_circuit_abi(&verifier.abi)?;
-        Ok(Self { scheme, verifier })
+        let (circuit_id, verifier) = ProveKitOperation::Serialization.run(|| {
+            let verifier: Verifier = deserialize(bytes)?;
+            Ok((CircuitId::from_verifier(&verifier)?, verifier))
+        })?;
+        let circuit_parameters = CircuitParameters::from_circuit_abi(&verifier.abi)?;
+        Ok(Self {
+            circuit_id,
+            circuit_parameters,
+            verifier,
+        })
     }
 }
 
@@ -142,24 +181,34 @@ pub struct Verified {
 }
 
 #[derive(Debug)]
-pub struct Proof(NoirProof);
+pub struct Proof {
+    circuit_id: CircuitId,
+    noir_proof: NoirProof,
+}
 
 impl Proof {
+    #[must_use]
+    pub fn circuit_id(&self) -> CircuitId {
+        self.circuit_id
+    }
+
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        ProveKitOperation::Serialization.run(|| serialize(&self.0))
+        ProveKitOperation::Serialization.run(|| Ok(self.circuit_id.prepend_to(&serialize(&self.noir_proof)?)))
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        ProveKitOperation::Serialization
-            .run(|| {
-                UntrustedProofBytes(bytes).check_decompressed_byte_len()?;
-                deserialize(bytes)
+        ProveKitOperation::Serialization.run(|| {
+            let (circuit_id, noir_proof_bytes) = CircuitId::split_from(bytes)?;
+            UntrustedProofBytes(noir_proof_bytes).check_decompressed_byte_len()?;
+            Ok(Self {
+                circuit_id,
+                noir_proof: deserialize(noir_proof_bytes)?,
             })
-            .map(Self)
+        })
     }
 
     pub(crate) fn unverified_public_inputs(&self) -> &[FieldElement] {
-        &self.0.public_inputs.0
+        &self.noir_proof.public_inputs.0
     }
 }
 

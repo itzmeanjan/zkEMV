@@ -2,16 +2,16 @@ mod common;
 
 use std::collections::HashSet;
 
-use common::{ORIGIN, current_month, prepare};
-use emv::{Challenge, Scheme};
+use common::{ORIGIN, TestCircuit, current_month, prepare};
+use emv::Challenge;
 
 fn main() -> emv::Result<()> {
-    let (phone, verifier) = prepare(Scheme::VisaFdda)?;
+    let (phone, verifier) = prepare()?;
     let mut claimed = HashSet::new();
 
     for attempt in 1..=2 {
         let challenge = Challenge::issue(ORIGIN, current_month()?)?;
-        let response = phone.respond(&challenge.to_bytes(), ORIGIN)?;
+        let response = phone.respond(TestCircuit::VisaFdda, &challenge.to_bytes(), ORIGIN)?;
         let nullifier = verifier.check(challenge, &response)?.nullifier;
 
         let outcome = if claimed.insert(nullifier) {
@@ -25,7 +25,7 @@ fn main() -> emv::Result<()> {
 
     let other_origin = "other.example";
     let challenge = Challenge::issue(other_origin, current_month()?)?;
-    let response = phone.respond(&challenge.to_bytes(), other_origin)?;
+    let response = phone.respond(TestCircuit::VisaFdda, &challenge.to_bytes(), other_origin)?;
     let nullifier = verifier.check(challenge, &response)?.nullifier;
 
     assert!(!claimed.contains(&nullifier));
