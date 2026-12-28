@@ -1,6 +1,6 @@
 # zkEMV
 
-Zero-knowledge proof (ZKP) of a genuine EMV contactless card signing a verifier challenge
+Zero-knowledge proof of possession of a genuine EMV contactless card without revealing the card number
 
 ## Introduction
 
