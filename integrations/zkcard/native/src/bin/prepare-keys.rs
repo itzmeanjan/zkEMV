@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use emv::CompiledCircuit;
 
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
@@ -11,9 +12,10 @@ fn main() -> Result<()> {
     std::fs::create_dir_all(&out)?;
     for circuit in args.map(PathBuf::from) {
         let stem = circuit.file_stem().context("circuit path without a file name")?;
-        let (pk, vk) = emv::prepare(&std::fs::read(&circuit).with_context(|| circuit.display().to_string())?)?;
-        write(&out.join(stem).with_extension("pkp"), &pk.to_bytes()?)?;
-        write(&out.join(stem).with_extension("pkv"), &vk.to_bytes()?)?;
+        let compiled = std::fs::read(&circuit).with_context(|| circuit.display().to_string())?;
+        let (proving_key, verifying_key) = CompiledCircuit::from_nargo_json(&compiled)?.prepare()?;
+        write(&out.join(stem).with_extension("pkp"), &proving_key.to_bytes()?)?;
+        write(&out.join(stem).with_extension("pkv"), &verifying_key.to_bytes()?)?;
     }
     Ok(())
 }

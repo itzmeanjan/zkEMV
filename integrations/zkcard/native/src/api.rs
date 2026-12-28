@@ -6,18 +6,18 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Context, Result, anyhow, bail};
 use emv::{
-    BinTable, CaTable, Card, CardType, Challenge, Disclosed, Disclosure, Issued, MastercardDda, Proof, ProvingKey, Scheme, Scope, VISA_AMOUNT_AUTHORISED,
-    VISA_CURRENCY_CODE, VerifyingKey, VisaFdda, YearMonth,
+    BinTable, CaTable, Card, CardType, Challenge, CircuitId, CircuitParameters, CountryCode, DisclosedAttributes, Error, FDDA_AMOUNT_AUTHORISED,
+    FDDA_CURRENCY_CODE, Issued, OdaMethod, Origin, Proof, ProvingKey, Received, RequestedAttributes, Verified, VerifyingKey, YearMonth,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 #[derive(Default)]
 struct State {
-    proving: HashMap<Scheme, Arc<ProvingKey>>,
-    verifying: HashMap<Scheme, Arc<VerifyingKey>>,
-    ca: Option<Arc<CaTable>>,
-    bins: Option<Arc<BinTable>>,
+    proving_keys: HashMap<CircuitParameters, Arc<ProvingKey>>,
+    verifying_keys: HashMap<CircuitId, Arc<VerifyingKey>>,
+    ca_table: Option<Arc<CaTable>>,
+    bin_table: Option<Arc<BinTable>>,
     issued: HashMap<u64, Challenge<Issued>>,
     next_id: u64,
 }
@@ -31,7 +31,7 @@ fn state() -> MutexGuard<'static, State> {
 
 /// Runs `method` on a JSON `input` and a binary `blob`. Returns bytes: JSON, or a proof for `prove`.
 pub(crate) fn call(method: &str, input: &[u8], blob: &[u8]) -> Result<Vec<u8>> {
-    let json = |v: serde_json::Value| Ok(v.to_string().into_bytes());
+    let json = |value: serde_json::Value| Ok(value.to_string().into_bytes());
     match method {
         "load_proving_key" => json(load_proving_key(blob)?),
         "load_verifying_key" => json(load_verifying_key(blob)?),
@@ -40,8 +40,8 @@ pub(crate) fn call(method: &str, input: &[u8], blob: &[u8]) -> Result<Vec<u8>> {
         "issue" => json(issue(&parse(input)?)?),
         "forget" => json(forget(&parse(input)?)),
         "receive" => json(receive(&parse(input)?)?),
-        "check_ca" => json(check_ca(&parse(input)?)?),
-        "prove" => prove(parse(input)?),
+        "check_card" => json(check_card(&parse(input)?)?),
+        "prove" => prove(&parse(input)?),
         "verify" => json(verify(&parse(input)?, blob)?),
         #[cfg(feature = "self-test")]
         "self_test" => json(crate::self_test::run(&parse(input)?)?),
@@ -53,80 +53,47 @@ fn parse<'a, T: Deserialize<'a>>(input: &'a [u8]) -> Result<T> {
     serde_json::from_slice(input).context("malformed request")
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum SchemeName {
-    VisaFdda,
-    MastercardDda,
-}
-
-impl From<SchemeName> for Scheme {
-    fn from(s: SchemeName) -> Self {
-        match s {
-            SchemeName::VisaFdda => Self::VisaFdda,
-            SchemeName::MastercardDda => Self::MastercardDda,
-        }
-    }
-}
-
-impl From<Scheme> for SchemeName {
-    fn from(s: Scheme) -> Self {
-        match s {
-            Scheme::VisaFdda => Self::VisaFdda,
-            Scheme::MastercardDda => Self::MastercardDda,
-        }
-    }
-}
-
 fn load_proving_key(bytes: &[u8]) -> Result<serde_json::Value> {
     let key = ProvingKey::from_bytes(bytes)?;
-    let scheme = key.scheme();
-    state().proving.insert(scheme, Arc::new(key));
-    Ok(json!({ "scheme": SchemeName::from(scheme) }))
+    state().proving_keys.insert(key.circuit_parameters(), Arc::new(key));
+    Ok(json!({}))
 }
 
 fn load_verifying_key(bytes: &[u8]) -> Result<serde_json::Value> {
     let key = VerifyingKey::from_bytes(bytes)?;
-    let scheme = key.scheme();
-    state().verifying.insert(scheme, Arc::new(key));
-    Ok(json!({ "scheme": SchemeName::from(scheme) }))
+    state().verifying_keys.insert(key.circuit_id(), Arc::new(key));
+    Ok(json!({}))
 }
 
 fn load_ca_table(json: &[u8]) -> Result<serde_json::Value> {
     let table = CaTable::from_json(json)?;
-    state().ca = Some(Arc::new(table));
+    state().ca_table = Some(Arc::new(table));
     Ok(json!({}))
 }
 
 fn load_bin_table(json: &[u8]) -> Result<serde_json::Value> {
     let table = BinTable::from_json(json)?;
-    let root = const_hex::encode(table.root().to_bytes());
-    state().bins = Some(Arc::new(table));
+    let root = const_hex::encode(table.root().to_be_bytes());
+    state().bin_table = Some(Arc::new(table));
     Ok(json!({ "root": root }))
 }
 
-pub(crate) fn proving_key(scheme: Scheme) -> Result<Arc<ProvingKey>> {
-    state()
-        .proving
-        .get(&scheme)
-        .cloned()
-        .ok_or_else(|| anyhow!("no proving key loaded for {scheme:?}"))
+pub(crate) fn proving_key(card: &Card) -> Result<Arc<ProvingKey>> {
+    let parameters = card.circuit_parameters();
+    Ok(state().proving_keys.get(&parameters).cloned().ok_or(Error::UnsupportedCard(parameters))?)
 }
 
-pub(crate) fn verifying_key(scheme: Scheme) -> Result<Arc<VerifyingKey>> {
-    state()
-        .verifying
-        .get(&scheme)
-        .cloned()
-        .ok_or_else(|| anyhow!("no verifying key loaded for {scheme:?}"))
+pub(crate) fn verifying_key(proof: &Proof) -> Result<Arc<VerifyingKey>> {
+    let circuit_id = proof.circuit_id();
+    Ok(state().verifying_keys.get(&circuit_id).cloned().ok_or(Error::UnacceptedCircuit(circuit_id))?)
 }
 
 fn ca_table() -> Result<Arc<CaTable>> {
-    state().ca.clone().ok_or_else(|| anyhow!("no CA table loaded"))
+    state().ca_table.clone().ok_or_else(|| anyhow!("no CA table loaded"))
 }
 
-pub(crate) fn bin_table() -> Result<Arc<BinTable>> {
-    state().bins.clone().ok_or_else(|| anyhow!("no BIN table loaded"))
+fn bin_table() -> Result<Arc<BinTable>> {
+    state().bin_table.clone().ok_or_else(|| anyhow!("no BIN table loaded"))
 }
 
 /// A BIN table attribute, as named in requests and responses.
@@ -142,57 +109,40 @@ pub(crate) enum AttributeName {
 impl AttributeName {
     const ALL: [Self; 4] = [Self::Country, Self::CardType, Self::Brand, Self::Commercial];
 
-    fn flag(self) -> Disclosure {
+    fn flag(self) -> RequestedAttributes {
         match self {
-            Self::Country => Disclosure::COUNTRY,
-            Self::CardType => Disclosure::CARD_TYPE,
-            Self::Brand => Disclosure::BRAND,
-            Self::Commercial => Disclosure::COMMERCIAL,
+            Self::Country => RequestedAttributes::COUNTRY,
+            Self::CardType => RequestedAttributes::CARD_TYPE,
+            Self::Brand => RequestedAttributes::BRAND,
+            Self::Commercial => RequestedAttributes::COMMERCIAL,
         }
+    }
+
+    fn all_in(requested: RequestedAttributes) -> Vec<Self> {
+        Self::ALL.into_iter().filter(|name| requested.contains(name.flag())).collect()
     }
 }
 
-fn disclosure_of(names: &[AttributeName]) -> Disclosure {
-    names.iter().fold(Disclosure::NONE, |d, name| d | name.flag())
-}
-
-fn names_of(disclosure: Disclosure) -> Vec<AttributeName> {
-    AttributeName::ALL.into_iter().filter(|n| disclosure.contains(n.flag())).collect()
-}
-
-/// `null` for each attribute the challenge didn't ask for. The brand is named by `bins`.
-fn disclosed_json(d: Disclosed, bins: Option<&BinTable>) -> serde_json::Value {
-    let card_type = d.card_type.map(|t| match t {
+/// `null` for each attribute the challenge didn't ask for. The brand is named by `bin_table`.
+fn disclosed_json(disclosed: DisclosedAttributes, bin_table: Option<&BinTable>) -> serde_json::Value {
+    let card_type = disclosed.card_type.map(|card_type| match card_type {
         CardType::Credit => "credit",
         CardType::Debit => "debit",
         CardType::Prepaid => "prepaid",
     });
-    let brand = d.brand.and_then(|code| bins?.brand(code));
-    json!({ "country": d.country, "card_type": card_type, "brand": brand, "commercial": d.commercial })
-}
-
-#[derive(Clone, Copy, Debug, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum ScopeRequest {
-    Unlinkable,
-    Verifier,
-    Event(#[serde(with = "hex_array")] [u8; 32]),
-}
-
-impl From<ScopeRequest> for Scope {
-    fn from(s: ScopeRequest) -> Self {
-        match s {
-            ScopeRequest::Unlinkable => Self::Unlinkable,
-            ScopeRequest::Verifier => Self::Verifier,
-            ScopeRequest::Event(event) => Self::Event(event),
-        }
-    }
+    json!({
+        "country": disclosed.numeric_country_code.map(CountryCode::to_u16),
+        "card_type": card_type,
+        "brand": disclosed.brand_code.and_then(|code| bin_table?.brand_name(code)),
+        "commercial": disclosed.commercial,
+    })
 }
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct IssueRequest {
     pub(crate) origin: String,
-    pub(crate) scope: ScopeRequest,
+    /// Narrows the nullifier's scope from the origin to this context of the origin.
+    pub(crate) context: Option<String>,
     pub(crate) year: u16,
     pub(crate) month: u8,
     /// BIN table attributes to ask for, under the loaded BIN table's root. None if absent.
@@ -200,19 +150,22 @@ pub(crate) struct IssueRequest {
     pub(crate) disclose: Vec<AttributeName>,
 }
 
-pub(crate) fn issue_challenge(r: &IssueRequest) -> Result<Challenge<Issued>> {
-    let challenge = Challenge::issue(&r.origin, r.scope.into(), YearMonth::new(r.year, r.month)?)?;
-    let disclosure = disclosure_of(&r.disclose);
-    Ok(if disclosure.is_empty() {
-        challenge
-    } else {
-        challenge.disclose(bin_table()?.root(), disclosure)
-    })
+impl IssueRequest {
+    pub(crate) fn challenge(&self) -> Result<Challenge<Issued>> {
+        let mut challenge = Challenge::issue(Origin::try_from(self.origin.as_str())?, YearMonth::new(self.year, self.month)?)?;
+        if let Some(context) = &self.context {
+            challenge = challenge.with_context(emv::Context::try_from(context.as_str())?);
+        }
+        Ok(match self.disclose.iter().map(|name| name.flag()).reduce(|all, flag| all | flag) {
+            Some(requested) => challenge.request_attributes(bin_table()?.root(), requested),
+            None => challenge,
+        })
+    }
 }
 
 /// The app as verifier: keeps the challenge until `verify` or `forget` takes it by id.
-fn issue(r: &IssueRequest) -> Result<serde_json::Value> {
-    let challenge = issue_challenge(r)?;
+fn issue(request: &IssueRequest) -> Result<serde_json::Value> {
+    let challenge = request.challenge()?;
     let bytes = const_hex::encode(challenge.to_bytes());
     let mut state = state();
     let id = state.next_id;
@@ -226,175 +179,137 @@ struct IdRequest {
     id: u64,
 }
 
-fn forget(r: &IdRequest) -> serde_json::Value {
-    state().issued.remove(&r.id);
+fn forget(request: &IdRequest) -> serde_json::Value {
+    state().issued.remove(&request.id);
     json!({})
 }
 
+/// A challenge as the prover got it, with the origin the prover authenticated and its own
+/// current month.
 #[derive(Debug, Deserialize)]
 struct ReceiveRequest {
     #[serde(with = "const_hex")]
     challenge: Vec<u8>,
     origin: String,
+    year: u16,
+    month: u8,
 }
 
-/// The prover's view of a challenge: what the tap must send the card. A Visa card also gets
+impl ReceiveRequest {
+    fn challenge(&self) -> Result<Challenge<Received>> {
+        let current_month = YearMonth::new(self.year, self.month)?;
+        Ok(Challenge::from_bytes(&self.challenge, Origin::try_from(self.origin.as_str())?, current_month)?)
+    }
+}
+
+/// The prover's view of a challenge: what the tap must send the card. An fDDA card also signs
 /// the fixed amount and currency.
-fn receive(r: &ReceiveRequest) -> Result<serde_json::Value> {
-    let c = Challenge::from_bytes(&r.challenge, &r.origin)?;
+fn receive(request: &ReceiveRequest) -> Result<serde_json::Value> {
+    let challenge = request.challenge()?;
     Ok(json!({
-        "nonce": const_hex::encode(c.nonce()),
-        "year": c.today().year(),
-        "month": c.today().month(),
-        "amount_authorised": const_hex::encode(VISA_AMOUNT_AUTHORISED),
-        "currency_code": const_hex::encode(VISA_CURRENCY_CODE),
-        "disclose": names_of(c.disclosure()),
+        "nonce": const_hex::encode(challenge.nonce()),
+        "amount_authorised": const_hex::encode(FDDA_AMOUNT_AUTHORISED),
+        "currency_code": const_hex::encode(FDDA_CURRENCY_CODE),
+        "disclose": challenge.requested_attributes().map(AttributeName::all_in).unwrap_or_default(),
     }))
 }
 
-/// The card's TLV values, named as `emv`'s [`VisaFdda`] and [`MastercardDda`] fields.
-#[derive(Debug, Deserialize)]
-#[serde(tag = "scheme", rename_all = "snake_case")]
-enum CardRequest {
-    VisaFdda {
-        #[serde(with = "const_hex")]
-        issuer_pubkey_cert: Vec<u8>,
-        issuer_pubkey_exponent: u8,
-        #[serde(with = "const_hex")]
-        icc_pubkey_cert: Vec<u8>,
-        icc_pubkey_exponent: u8,
-        #[serde(with = "const_hex")]
-        static_data_to_authenticate: Vec<u8>,
-        #[serde(with = "const_hex")]
-        signed_dynamic_app_data: Vec<u8>,
-        #[serde(with = "const_hex")]
-        card_auth_related_data: Vec<u8>,
-    },
-    MastercardDda {
-        #[serde(with = "const_hex")]
-        issuer_pubkey_cert: Vec<u8>,
-        #[serde(with = "const_hex")]
-        issuer_pubkey_remainder: Vec<u8>,
-        issuer_pubkey_exponent: u8,
-        #[serde(with = "const_hex")]
-        icc_pubkey_cert: Vec<u8>,
-        icc_pubkey_exponent: u8,
-        #[serde(with = "const_hex")]
-        static_data_to_authenticate: Vec<u8>,
-        #[serde(with = "const_hex")]
-        signed_dynamic_app_data: Vec<u8>,
-    },
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum OdaMethodName {
+    Dda,
+    Fdda,
 }
 
-impl From<CardRequest> for Card {
-    fn from(c: CardRequest) -> Self {
-        match c {
-            CardRequest::VisaFdda {
-                issuer_pubkey_cert,
-                issuer_pubkey_exponent,
-                icc_pubkey_cert,
-                icc_pubkey_exponent,
-                static_data_to_authenticate,
-                signed_dynamic_app_data,
-                card_auth_related_data,
-            } => Self::VisaFdda(VisaFdda {
-                issuer_pubkey_cert,
-                issuer_pubkey_exponent,
-                icc_pubkey_cert,
-                icc_pubkey_exponent,
-                static_data_to_authenticate,
-                signed_dynamic_app_data,
-                card_auth_related_data,
-            }),
-            CardRequest::MastercardDda {
-                issuer_pubkey_cert,
-                issuer_pubkey_remainder,
-                issuer_pubkey_exponent,
-                icc_pubkey_cert,
-                icc_pubkey_exponent,
-                static_data_to_authenticate,
-                signed_dynamic_app_data,
-            } => Self::MastercardDda(MastercardDda {
-                issuer_pubkey_cert,
-                issuer_pubkey_remainder,
-                issuer_pubkey_exponent,
-                icc_pubkey_cert,
-                icc_pubkey_exponent,
-                static_data_to_authenticate,
-                signed_dynamic_app_data,
-            }),
+impl From<OdaMethodName> for OdaMethod {
+    fn from(name: OdaMethodName) -> Self {
+        match name {
+            OdaMethodName::Dda => Self::Dda,
+            OdaMethodName::Fdda => Self::Fdda,
         }
     }
 }
 
+#[derive(Clone, Debug, Deserialize)]
+#[serde(transparent)]
+struct HexBytes(#[serde(with = "const_hex")] Vec<u8>);
+
+/// What one tap read from the card.
 #[derive(Debug, Deserialize)]
-struct CheckCaRequest {
-    #[serde(with = "const_hex")]
-    challenge: Vec<u8>,
-    origin: String,
-    #[serde(with = "hex_array")]
+struct CardRequest {
+    #[serde(deserialize_with = "hex_array::deserialize")]
     rid: [u8; 5],
-    index: u8,
+    /// `8F`: the CA key the card names.
+    ca_index: u8,
+    oda_method: OdaMethodName,
+    /// The records the card signed, in the order of the AFL.
+    signed_records: Vec<HexBytes>,
+    /// TLV values by tag, both in lowercase hex.
+    objects: HashMap<String, HexBytes>,
 }
 
-/// Whether the loaded CA table holds a key that can prove `challenge` for the card's RID and `8F`.
-fn check_ca(r: &CheckCaRequest) -> Result<serde_json::Value> {
-    let challenge = Challenge::from_bytes(&r.challenge, &r.origin)?;
-    ca_table()?.lookup(&challenge, r.rid, r.index)?;
+impl CardRequest {
+    fn card(&self) -> Result<Card> {
+        let signed_records: Vec<_> = self.signed_records.iter().map(|HexBytes(record)| record.clone()).collect();
+        Ok(Card::new(self.oda_method.into(), &signed_records, |object| {
+            self.objects.get(&const_hex::encode(object.tag())).map(|HexBytes(value)| value.clone())
+        })?)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct CheckCardRequest {
+    card: CardRequest,
+}
+
+/// Whether a loaded proving key and a CA key fit the card.
+fn check_card(request: &CheckCardRequest) -> Result<serde_json::Value> {
+    ca_table()?.lookup(request.card.rid, request.card.ca_index)?;
+    proving_key(&request.card.card()?)?;
     Ok(json!({}))
 }
 
 #[derive(Debug, Deserialize)]
 struct ProveRequest {
-    #[serde(with = "const_hex")]
-    challenge: Vec<u8>,
-    origin: String,
-    #[serde(with = "hex_array")]
-    rid: [u8; 5],
-    /// `8F`: the CA key index the card names.
-    index: u8,
+    #[serde(flatten)]
+    received: ReceiveRequest,
     card: CardRequest,
 }
 
 /// Returns the proof's bytes. Blocking and CPU-bound. Needs the BIN table if the challenge
 /// asks for BIN attributes.
-fn prove(r: ProveRequest) -> Result<Vec<u8>> {
-    let challenge = Challenge::from_bytes(&r.challenge, &r.origin)?;
-    let ca = ca_table()?.lookup(&challenge, r.rid, r.index)?;
-    let card = Card::from(r.card);
-    let bins = state().bins.clone();
-    Ok(proving_key(ca.scheme())?.prove(&challenge, &ca, &card, bins.as_deref())?.to_bytes()?)
-}
-
-#[derive(Debug, Deserialize)]
-struct VerifyRequest {
-    id: u64,
-    #[serde(with = "hex_array")]
-    rid: [u8; 5],
-    index: u8,
+fn prove(request: &ProveRequest) -> Result<Vec<u8>> {
+    let challenge = request.received.challenge()?;
+    let ca_key = ca_table()?.lookup(request.card.rid, request.card.ca_index)?;
+    let card = request.card.card()?;
+    let bin_table = state().bin_table.clone();
+    Ok(proving_key(&card)?.prove(&challenge, &ca_key, &card, bin_table.as_deref())?.to_bytes()?)
 }
 
 /// Verifies `proof` against the issued challenge `id`, which it consumes.
-fn verify(r: &VerifyRequest, proof: &[u8]) -> Result<serde_json::Value> {
-    let challenge = state().issued.remove(&r.id).ok_or_else(|| anyhow!("no issued challenge {}", r.id))?;
-    let ca = ca_table()?.lookup(&challenge, r.rid, r.index)?;
-    let verified = verifying_key(ca.scheme())?.verify(challenge, &ca, &Proof::from_bytes(proof)?)?;
-    Ok(verified_json(&verified))
+fn verify(request: &IdRequest, proof: &[u8]) -> Result<serde_json::Value> {
+    let challenge = state()
+        .issued
+        .remove(&request.id)
+        .ok_or_else(|| anyhow!("no issued challenge {}", request.id))?;
+    let proof = Proof::from_bytes(proof)?;
+    let ca_key = ca_table()?.lookup_by_proof(&proof)?;
+    Ok(verified_json(&verifying_key(&proof)?.verify(challenge, &ca_key, &proof)?))
 }
 
-pub(crate) fn verified_json(v: &emv::Verified) -> serde_json::Value {
-    let bins = state().bins.clone();
+pub(crate) fn verified_json(verified: &Verified) -> serde_json::Value {
+    let bin_table = state().bin_table.clone();
     json!({
-        "nullifier": v.nullifier.map(|n| const_hex::encode(n.to_bytes())),
-        "bin": disclosed_json(v.bin, bins.as_deref()),
+        "nullifier": const_hex::encode(verified.nullifier.to_be_bytes()),
+        "bin": disclosed_json(verified.disclosed_attributes, bin_table.as_deref()),
     })
 }
 
 mod hex_array {
     use serde::{Deserialize, Deserializer, de::Error};
 
-    pub(crate) fn deserialize<'de, D: Deserializer<'de>, const N: usize>(d: D) -> Result<[u8; N], D::Error> {
-        let s = <&str>::deserialize(d)?;
-        const_hex::decode_to_array(s).map_err(Error::custom)
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>, const N: usize>(deserializer: D) -> Result<[u8; N], D::Error> {
+        let hex = String::deserialize(deserializer)?;
+        const_hex::decode_to_array(hex).map_err(Error::custom)
     }
 }

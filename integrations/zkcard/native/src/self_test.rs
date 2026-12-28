@@ -7,62 +7,83 @@
 use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, bail};
-use emv::{CaTable, Card, Challenge, MastercardDda, Proof, Received, Scheme, VISA_AMOUNT_AUTHORISED, VISA_CURRENCY_CODE, VisaFdda};
+use emv::{CaTable, Card, Challenge, DataObject, FDDA_AMOUNT_AUTHORISED, FDDA_CURRENCY_CODE, OdaMethod, Origin, Proof, Received, YearMonth};
 use num_bigint::BigUint;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 
-use crate::api::{IssueRequest, SchemeName, ScopeRequest, issue_challenge, proving_key, verified_json, verifying_key};
+use crate::api::{IssueRequest, proving_key, verified_json, verifying_key};
 
 const VISA_FDDA: &[u8] = include_bytes!("../../../../circuits/fixtures/visa_fdda.json");
 const MASTERCARD_DDA: &[u8] = include_bytes!("../../../../circuits/fixtures/mastercard_dda.json");
 const TEST_CA_KEYS: &[u8] = include_bytes!("../../../../circuits/fixtures/test-ca-keys.json");
 
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum TestCircuit {
+    VisaFdda,
+    MastercardDda,
+}
+
+impl TestCircuit {
+    fn fixture(self) -> &'static [u8] {
+        match self {
+            Self::VisaFdda => VISA_FDDA,
+            Self::MastercardDda => MASTERCARD_DDA,
+        }
+    }
+
+    fn oda_method(self) -> OdaMethod {
+        match self {
+            Self::VisaFdda => OdaMethod::Fdda,
+            Self::MastercardDda => OdaMethod::Dda,
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct Request {
-    scheme: SchemeName,
+    circuit: TestCircuit,
     origin: String,
     year: u16,
     month: u8,
 }
 
-pub(crate) fn run(r: &Request) -> Result<Value> {
-    let scheme = Scheme::from(r.scheme);
-    let doc: Value = serde_json::from_slice(match scheme {
-        Scheme::VisaFdda => VISA_FDDA,
-        Scheme::MastercardDda => MASTERCARD_DDA,
-    })?;
-    let issued = issue_challenge(&IssueRequest {
-        origin: r.origin.clone(),
-        scope: ScopeRequest::Verifier,
-        year: r.year,
-        month: r.month,
+pub(crate) fn run(request: &Request) -> Result<Value> {
+    let tap: Value = serde_json::from_slice(request.circuit.fixture())?;
+    let issued = IssueRequest {
+        origin: request.origin.clone(),
+        context: None,
+        year: request.year,
+        month: request.month,
         disclose: Vec::new(),
-    })?;
-    let received = Challenge::from_bytes(&issued.to_bytes(), &r.origin)?;
+    }
+    .challenge()?;
+    let current_month = YearMonth::new(request.year, request.month)?;
+    let received = Challenge::from_bytes(&issued.to_bytes(), Origin::try_from(request.origin.as_str())?, current_month)?;
 
-    let table = CaTable::from_json(TEST_CA_KEYS)?;
-    let rid = unhex(doc.get("selectedAid").context("no selectedAid")?)?
+    let ca_table = CaTable::from_json(TEST_CA_KEYS)?;
+    let rid = unhex(tap.get("selectedAid").context("no selectedAid")?)?
         .get(..5)
         .context("short AID")?
         .try_into()?;
-    let index = *tag(&doc, "8F")?.first().context("empty 8F")?;
-    let card = tap(&doc, &received, scheme)?;
-    let (pk, vk) = (proving_key(scheme)?, verifying_key(scheme)?);
+    let ca_index = *required(&tap, &[0x8F])?.first().context("empty 8F")?;
+    let card = signed_card(&tap, &received, request.circuit.oda_method())?;
+    let proving_key = proving_key(&card)?;
 
     let start = Instant::now();
-    let proof = pk.prove(&received, &table.lookup(&received, rid, index)?, &card, None)?;
+    let proof = proving_key.prove(&received, &ca_table.lookup(rid, ca_index)?, &card, None)?;
     let prove = start.elapsed();
     let bytes = proof.to_bytes()?;
+    let verifying_key = verifying_key(&proof)?;
 
     let start = Instant::now();
-    let ca = table.lookup(&issued, rid, index)?;
-    let verified = vk.verify(issued, &ca, &Proof::from_bytes(&bytes)?)?;
+    let proof = Proof::from_bytes(&bytes)?;
+    let verified = verifying_key.verify(issued, &ca_table.lookup_by_proof(&proof)?, &proof)?;
     let verify = start.elapsed();
 
     let mut out = json!({
-        "scheme": r.scheme,
         "prove_ms": prove.as_secs_f64() * 1e3,
         "verify_ms": verify.as_secs_f64() * 1e3,
         "proof_bytes": bytes.len(),
@@ -73,76 +94,71 @@ pub(crate) fn run(r: &Request) -> Result<Value> {
     Ok(out)
 }
 
-fn unhex(v: &Value) -> Result<Vec<u8>> {
-    Ok(const_hex::decode(v.as_str().context("not a hex string")?)?)
+fn unhex(value: &Value) -> Result<Vec<u8>> {
+    Ok(const_hex::decode(value.as_str().context("not a hex string")?)?)
 }
 
-fn tag(doc: &Value, t: &str) -> Result<Vec<u8>> {
-    opt_tag(doc, t)?.ok_or_else(|| anyhow!("no tag {t}"))
+fn required(tap: &Value, tag: &[u8]) -> Result<Vec<u8>> {
+    optional(tap, tag)?.ok_or_else(|| anyhow!("no tag {}", const_hex::encode_upper(tag)))
 }
 
-fn opt_tag(doc: &Value, t: &str) -> Result<Option<Vec<u8>>> {
-    let elements = doc["elements"].as_array().context("no elements")?;
-    elements.iter().find(|e| e["tag"] == t).map(|e| unhex(&e["value"])).transpose()
+fn optional(tap: &Value, tag: &[u8]) -> Result<Option<Vec<u8>>> {
+    let tag = const_hex::encode_upper(tag);
+    let elements = tap["elements"].as_array().context("no elements")?;
+    elements
+        .iter()
+        .find(|element| element["tag"] == tag.as_str())
+        .map(|element| unhex(&element["value"]))
+        .transpose()
 }
 
-fn tap(doc: &Value, challenge: &Challenge<Received>, scheme: Scheme) -> Result<Card> {
-    let terminal_data = match scheme {
-        Scheme::VisaFdda => [&challenge.nonce()[..], &VISA_AMOUNT_AUTHORISED, &VISA_CURRENCY_CODE, &tag(doc, "9F69")?].concat(),
-        Scheme::MastercardDda => challenge.nonce().to_vec(),
+fn signed_card(tap: &Value, challenge: &Challenge<Received>, oda_method: OdaMethod) -> Result<Card> {
+    let terminal_data = match oda_method {
+        OdaMethod::Fdda => [
+            &challenge.nonce()[..],
+            &FDDA_AMOUNT_AUTHORISED,
+            &FDDA_CURRENCY_CODE,
+            &required(tap, DataObject::CardAuthenticationRelatedData.tag())?,
+        ]
+        .concat(),
+        OdaMethod::Dda => challenge.nonce().to_vec(),
     };
-    let sdad = resign(&doc["testIccKey"], &tag(doc, "9F4B")?, &terminal_data)?;
-    let exponent = |t| tag(doc, t)?.first().copied().context("empty exponent");
-    Ok(match scheme {
-        Scheme::VisaFdda => Card::VisaFdda(VisaFdda {
-            issuer_pubkey_cert: tag(doc, "90")?,
-            issuer_pubkey_exponent: exponent("9F32")?,
-            icc_pubkey_cert: tag(doc, "9F46")?,
-            icc_pubkey_exponent: exponent("9F47")?,
-            static_data_to_authenticate: static_data(doc, &opt_tag(doc, "9F4A")?.unwrap_or_default(), &tag(doc, "82")?)?,
-            signed_dynamic_app_data: sdad,
-            card_auth_related_data: tag(doc, "9F69")?,
-        }),
-        Scheme::MastercardDda => Card::MastercardDda(MastercardDda {
-            issuer_pubkey_cert: tag(doc, "90")?,
-            issuer_pubkey_remainder: tag(doc, "92")?,
-            issuer_pubkey_exponent: exponent("9F32")?,
-            icc_pubkey_cert: tag(doc, "9F46")?,
-            icc_pubkey_exponent: exponent("9F47")?,
-            static_data_to_authenticate: static_data(doc, &tag(doc, "9F4A")?, &tag(doc, "82")?)?,
-            signed_dynamic_app_data: sdad,
-        }),
-    })
+    let sdad = resign(
+        &tap["testIccKey"],
+        &required(tap, DataObject::SignedDynamicApplicationData.tag())?,
+        &terminal_data,
+    )?;
+    Ok(Card::new(oda_method, &signed_records(tap)?, |object| match object {
+        DataObject::SignedDynamicApplicationData => Some(sdad.clone()),
+        _ => optional(tap, object.tag()).ok().flatten(),
+    })?)
 }
 
-/// The template `70` values of the AFL's ODA records, then the AIP if `9F4A` is `82`.
-fn static_data(doc: &Value, tag_list: &[u8], aip: &[u8]) -> Result<Vec<u8>> {
-    let mut out = Vec::new();
-    for entry in doc["afl"].as_array().context("no AFL")? {
-        let field = |k: &str| entry[k].as_u64().ok_or_else(|| anyhow!("AFL entry without {k}"));
+/// The template `70` values of the AFL's ODA records.
+fn signed_records(tap: &Value) -> Result<Vec<Vec<u8>>> {
+    let mut records = Vec::new();
+    for entry in tap["afl"].as_array().context("no AFL")? {
+        let field = |name: &str| entry[name].as_u64().ok_or_else(|| anyhow!("AFL entry without {name}"));
         let (sfi, first, count) = (field("sfi")?, field("first")?, field("odaRecords")?);
-        for rec in first..first.saturating_add(count) {
-            let label = format!("sfi={sfi} rec={rec}");
-            let exchange = doc["exchanges"]
+        for number in first..first.saturating_add(count) {
+            let label = format!("sfi={sfi} rec={number}");
+            let exchange = tap["exchanges"]
                 .as_array()
                 .context("no exchanges")?
                 .iter()
-                .find(|e| e["label"].as_str().is_some_and(|l| l.contains(&label)))
+                .find(|exchange| exchange["label"].as_str().is_some_and(|text| text.contains(&label)))
                 .ok_or_else(|| anyhow!("no record {label}"))?;
             let response = unhex(&exchange["response"])?;
             let record = response.get(..response.len().saturating_sub(2)).context("short response")?;
-            let (len, at): (usize, usize) = match record {
+            let (len, start): (usize, usize) = match record {
                 [0x70, 0x81, len, ..] => (usize::from(*len), 3),
                 [0x70, len, ..] if *len < 0x80 => (usize::from(*len), 2),
                 _ => bail!("record {label} is not a short template 70"),
             };
-            out.extend(record.get(at..at.saturating_add(len)).context("truncated record")?);
+            records.push(record.get(start..start.saturating_add(len)).context("truncated record")?.to_vec());
         }
     }
-    if tag_list == [0x82] {
-        out.extend(aip);
-    }
-    Ok(out)
+    Ok(records)
 }
 
 /// Re-signs a Book 2 table 17 SDAD for other terminal data: keeps its recovered header and

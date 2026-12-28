@@ -5,20 +5,22 @@
 //!
 //! | Method | Input (JSON) | Blob | Output |
 //! |---|---|---|---|
-//! | `load_proving_key` | | `.pkp` | `{scheme}` |
-//! | `load_verifying_key` | | `.pkv` | `{scheme}` |
+//! | `load_proving_key` | | `.pkp` | `{}` |
+//! | `load_verifying_key` | | `.pkv` | `{}` |
 //! | `load_ca_table` | | CA table JSON | `{}` |
 //! | `load_bin_table` | | BIN table JSON | `{root}` |
-//! | `issue` | `{scheme, origin, scope, year, month, amount_authorised?, currency_code?, disclose?}` | | `{id, challenge}` |
+//! | `issue` | `{origin, context?, year, month, disclose?}` | | `{id, challenge}` |
 //! | `forget` | `{id}` | | `{}` |
-//! | `receive` | `{challenge, origin}` | | `{scheme, nonce, year, month, amount_authorised, currency_code, disclose}` |
-//! | `check_ca` | `{challenge, origin, rid, index}` | | `{}`, or an error if no CA key fits |
-//! | `prove` | `{challenge, origin, rid, index, card}` | | proof bytes |
-//! | `verify` | `{id, rid, index}` | proof bytes | `{nullifier, bin}` |
-//! | `self_test` (feature `self-test`) | `{scheme, origin, year, month}` | | `{scheme, prove_ms, verify_ms, proof_bytes, nullifier, bin}` |
+//! | `receive` | `{challenge, origin, year, month}` | | `{nonce, amount_authorised, currency_code, disclose}` |
+//! | `check_card` | `{card}` | | `{}`, or an error if no CA key or proving key fits |
+//! | `prove` | `{challenge, origin, year, month, card}` | | proof bytes |
+//! | `verify` | `{id}` | proof bytes | `{nullifier, bin}` |
+//! | `self_test` (feature `self-test`) | `{circuit, origin, year, month}` | | `{prove_ms, verify_ms, proof_bytes, nullifier, bin}` |
 //!
-//! Byte strings in JSON are hex. `scheme` is `visa_fdda` or `mastercard_dda`; `scope` is
-//! `"unlinkable"`, `"verifier"` or `{"event": hex}`. `disclose` lists BIN table attributes
+//! Byte strings in JSON are hex. `origin` is a DNS host name. `year` and `month` are the
+//! current ones in UTC. `card` is `{rid, ca_index, oda_method, signed_records, objects}`:
+//! `oda_method` is `dda` or `fdda`, and `objects` maps tags to values. `circuit` is
+//! `visa_fdda` or `mastercard_dda`. `disclose` lists BIN table attributes
 //! (`country`, `card_type`, `brand`, `commercial`); asking for any needs the BIN table, whose
 //! root the challenge carries. `bin` has each attribute asked for, `null` otherwise, with the
 //! brand by name. Keys, the CA and BIN tables, and issued challenges live in process-wide
