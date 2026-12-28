@@ -5,10 +5,20 @@ EMV_DIR      := emv
 CIRCUITS     := visa_fdda mastercard_dda
 ANDROID_DIR  ?= /data/local/tmp/zkemv
 ANDROID_OUT  := $(EMV_DIR)/target/android
+DATA_DIR     := resources/data
+APP_DIR      := integrations/zkcard
+NATIVE_DIR   := $(APP_DIR)/native
+APP_ASSETS   := $(APP_DIR)/assets/generated
+APK_DIR      := $(APP_DIR)/build/docker
+APP_KEYSTORE          ?= $(APP_DIR)/signing/zkcard.p12
+APP_KEYSTORE_PASSWORD ?= $(APP_KEYSTORE).password
+SERVER_DIR   := integrations/server
+SERVER_PORT  ?= 8080
+APP_SIGNING           := --secret id=zkcard_keystore,src=$(APP_KEYSTORE) --secret id=zkcard_keystore_password,src=$(APP_KEYSTORE_PASSWORD)
 
 .PHONY: help
 help: ## Shows the help menu
-	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-22s\033[0m %s\n", $$1, $$2}'
 
 .PHONY: test-circuits
 test-circuits: ## Runs the Noir circuit tests
@@ -52,8 +62,60 @@ bench-android: ## Runs the benchmark inside Android device over `adb`
 	adb push $(CIRCUITS_DIR)/fixtures/*.json $(ANDROID_DIR)/circuits/fixtures/
 	adb shell 'cd $(ANDROID_DIR) && ZKEMV_CIRCUITS=$(ANDROID_DIR)/circuits ./prove_verify --bench --noplot'
 
+.PHONY: app-keys
+app-keys: ## Prepares app assets
+	cd $(CIRCUITS_DIR) && nargo compile --workspace
+	cd $(NATIVE_DIR) && cargo run --locked --release --bin prepare-keys -- ../assets/generated/keys $(foreach c,$(CIRCUITS),$(CURDIR)/$(CIRCUITS_DIR)/target/$(c).json)
+	cp $(DATA_DIR)/certificate-authority-public-keys.json $(DATA_DIR)/bin-table.json $(APP_ASSETS)/
+
+.PHONY: app-signing-key
+app-signing-key: ## Generates the app's signing key
+	@test ! -e $(APP_KEYSTORE) || { echo "$(APP_KEYSTORE) exists; refusing to replace it"; exit 1; }
+	umask 077 && mkdir -p $(dir $(APP_KEYSTORE)) && od -An -vtx1 -N32 /dev/urandom | tr -d ' \n' > $(APP_KEYSTORE_PASSWORD) \
+		&& keytool -genkeypair -keystore $(APP_KEYSTORE) -storetype PKCS12 -storepass:file $(APP_KEYSTORE_PASSWORD) \
+			-alias zkcard -keyalg EC -groupname secp256r1 -validity 10000 -dname CN=zkCard
+	keytool -list -keystore $(APP_KEYSTORE) -storepass:file $(APP_KEYSTORE_PASSWORD) -alias zkcard
+
+.PHONY: app-signing-check
+app-signing-check:
+	@test -f $(APP_KEYSTORE) -a -f $(APP_KEYSTORE_PASSWORD) || { echo "No signing key at $(APP_KEYSTORE): run make app-signing-key, or set APP_KEYSTORE and APP_KEYSTORE_PASSWORD"; exit 1; }
+
+.PHONY: app-debug
+app-debug: app-signing-check app-keys ## Builds the app's debug APK in Docker
+	docker build -f Dockerfile.zkcard --build-arg BUILD_MODE=debug $(APP_SIGNING) --output $(APK_DIR) .
+
+.PHONY: app-release
+app-release: app-signing-check app-keys ## Builds the app's release APK in Docker
+	docker build -f Dockerfile.zkcard --build-arg BUILD_MODE=release $(APP_SIGNING) --output $(APK_DIR) .
+
+.PHONY: app-install-debug
+app-install-debug: app-debug ## Installs the app's debug APK on device
+	adb install -r $(APK_DIR)/app-debug.apk
+
+.PHONY: app-install-release
+app-install-release: app-release ## Installs the app's release APK on device
+	adb install -r $(APK_DIR)/app-release.apk
+
+.PHONY: test-app-native
+test-app-native: ## Tests the app's native library on the host
+	cd $(CIRCUITS_DIR) && nargo compile --workspace
+	cd $(NATIVE_DIR) && cargo test --locked --release --features self-test
+
+.PHONY: server
+server: ## Runs the request server for a phone connected over `adb`
+	@test -f $(APP_ASSETS)/keys/visa_fdda.pkv -a -f $(APP_ASSETS)/keys/mastercard_dda.pkv || { echo "No app keys in $(APP_ASSETS)/keys: run make app-keys, then rebuild and install the app"; exit 1; }
+	-adb reverse tcp:$(SERVER_PORT) tcp:$(SERVER_PORT)
+	cd $(SERVER_DIR) && cargo run --locked --release -- --listen 127.0.0.1:$(SERVER_PORT) \
+		--ca-keys $(CURDIR)/$(DATA_DIR)/certificate-authority-public-keys.json --bin-table $(CURDIR)/$(DATA_DIR)/bin-table.json \
+		$(foreach c,$(CIRCUITS),--verifying-key $(CURDIR)/$(APP_ASSETS)/keys/$(c).pkv)
+
+.PHONY: test-server
+test-server: ## Tests the request server with the mock card
+	cd $(CIRCUITS_DIR) && nargo compile --workspace
+	cd $(SERVER_DIR) && cargo test --locked --release
+
 .PHONY: lint
-lint: lint-noir lint-rust ## Runs all linters
+lint: lint-noir lint-rust lint-dart ## Runs all linters
 
 .PHONY: lint-noir
 lint-noir: ## Lints Noir code
@@ -65,13 +127,19 @@ lint-rust: ## Lints Rust code
 	cd $(EMV_DIR) && cargo clippy --all-targets -- -D warnings
 	cd $(EMV_DIR) && RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 
+.PHONY: lint-dart
+lint-dart: ## Lints Dart code
+	mkdir -p $(APP_ASSETS)/keys
+	cd $(APP_DIR) && flutter pub get --enforce-lockfile && flutter analyze --no-pub --fatal-infos
+
 .PHONY: format
-format: ## Formats both Noir and Rust code
+format: ## Formats Noir, Rust and Dart code
 	cd $(CIRCUITS_DIR) && nargo fmt
 	cd $(EMV_DIR) && cargo fmt
+	cd $(APP_DIR) && dart format lib
 
 .PHONY: format-check
-format-check: format-check-noir format-check-rust ## Checks all source format
+format-check: format-check-noir format-check-rust format-check-dart ## Checks all source format
 
 .PHONY: format-check-noir
 format-check-noir: ## Checks Noir source format
@@ -81,6 +149,10 @@ format-check-noir: ## Checks Noir source format
 format-check-rust: ## Checks Rust source format
 	cd $(EMV_DIR) && cargo fmt --check
 
+.PHONY: format-check-dart
+format-check-dart: ## Checks Dart source format
+	cd $(APP_DIR) && dart format --output=none --set-exit-if-changed lib
+
 .PHONY: clean
 clean: ## Removes build artifacts
-	rm -rf $(CIRCUITS_DIR)/target $(CIRCUITS_DIR)/artifacts $(EMV_DIR)/target
+	rm -rf $(CIRCUITS_DIR)/target $(CIRCUITS_DIR)/artifacts $(EMV_DIR)/target $(APP_DIR)/build $(APP_ASSETS) $(NATIVE_DIR)/target

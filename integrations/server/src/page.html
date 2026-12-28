@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>zkCard verifier</title>
+<style>
+  :root { color-scheme: light dark; --fg: #1d1d1f; --bg: #f6f6f4; --card: #fff; --muted: #6b6b6b; --line: #ddd; --ok: #1a7f37; --bad: #c62828; --accent: #2457c5; }
+  @media (prefers-color-scheme: dark) { :root { --fg: #ececec; --bg: #161616; --card: #222; --muted: #9a9a9a; --line: #3a3a3a; --ok: #4ac26b; --bad: #ff6b6b; --accent: #7ea6ff; } }
+  body { margin: 0; padding: 24px 16px; font: 15px/1.5 system-ui, sans-serif; color: var(--fg); background: var(--bg); }
+  main { max-width: 34rem; margin: 0 auto; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  p.sub { margin: 0 0 20px; color: var(--muted); }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  fieldset { border: 0; padding: 0; margin: 0 0 12px; }
+  legend { font-weight: 600; margin-bottom: 4px; }
+  label { display: block; margin: 2px 0; }
+  input[type=text] { font: inherit; padding: 4px 6px; margin-left: 4px; width: 12rem; max-width: 60%; }
+  button, a.button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 0; background: var(--accent); color: #fff; text-decoration: none; display: inline-block; cursor: pointer; }
+  #qr { background: #fff; display: inline-block; padding: 8px; border-radius: 8px; margin: 12px 0; }
+  #qr svg { display: block; max-width: 100%; height: auto; }
+  code { word-break: break-all; font-size: 0.85em; color: var(--muted); }
+  #state { font-weight: 600; }
+  .verified { color: var(--ok); } .rejected, .expired { color: var(--bad); }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 8px 0 0; }
+  dt { color: var(--muted); } dd { margin: 0; word-break: break-all; }
+</style>
+</head>
+<body>
+<main>
+  <h1>zkCard verifier</h1>
+  <p class="sub">Ask a phone to prove it holds a genuine Visa or Mastercard card.</p>
+
+  <section>
+    <form id="create">
+      <fieldset>
+        <legend>Nullifier scope</legend>
+        <label>Context, empty for the whole site:<input type="text" id="context" maxlength="255" placeholder="poll-2026-11"></label>
+      </fieldset>
+      <fieldset>
+        <legend>Disclose from the BIN table</legend>
+        <label><input type="checkbox" name="disclose" value="country"> Country</label>
+        <label><input type="checkbox" name="disclose" value="card_type"> Card type</label>
+        <label><input type="checkbox" name="disclose" value="brand"> Brand</label>
+        <label><input type="checkbox" name="disclose" value="commercial"> Commercial</label>
+      </fieldset>
+      <button type="submit">Create request</button>
+    </form>
+  </section>
+
+  <section id="request" hidden>
+    <a class="button" id="link">Open in zkCard</a>
+    <div><div id="qr"></div></div>
+    <code id="url"></code>
+    <p>Status: <span id="state"></span></p>
+    <dl id="result"></dl>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let polling;
+
+$("create").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  clearInterval(polling);
+  const form = new FormData(event.target);
+  const response = await fetch("/requests", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ context: $("context").value || null, disclose: form.getAll("disclose") }),
+  });
+  const created = await response.json();
+  if (!response.ok) return show("rejected", { error: created.error });
+  $("link").href = created.link;
+  $("qr").innerHTML = created.qr_svg;
+  $("url").textContent = created.url;
+  $("request").hidden = false;
+  show("pending", {});
+  polling = setInterval(() => poll(created.id), 1000);
+});
+
+async function poll(id) {
+  const status = await (await fetch(`/requests/${id}/status`)).json();
+  show(status.state, status);
+  if (!["pending", "verifying"].includes(status.state)) clearInterval(polling);
+}
+
+const labels = {
+  pending: "waiting for the phone",
+  verifying: "proof received, verifying",
+  verified: "verified: a genuine card answered",
+  rejected: "rejected",
+  expired: "expired",
+};
+
+function show(state, status) {
+  $("state").textContent = labels[state] ?? state;
+  $("state").className = state;
+  const rows = [];
+  if (state === "verified") {
+    rows.push(["Nullifier", status.nullifier]);
+    for (const [name, value] of Object.entries(status.bin)) if (value !== null) rows.push([name.replace("_", " "), String(value)]);
+  }
+  if (status.error) rows.push(["Error", status.error]);
+  $("result").replaceChildren(...rows.flatMap(([k, v]) => {
+    const dt = document.createElement("dt"), dd = document.createElement("dd");
+    dt.textContent = k; dd.textContent = v;
+    return [dt, dd];
+  }));
+}
+</script>
+</body>
+</html>

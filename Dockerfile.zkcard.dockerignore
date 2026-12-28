@@ -1,0 +1,13 @@
+# The host's build state; Flutter writes local.properties and the Gradle wrapper inside the image.
+**/target
+integrations/zkcard/build
+integrations/zkcard/.dart_tool
+integrations/zkcard/android/.gradle
+integrations/zkcard/android/.kotlin
+integrations/zkcard/android/local.properties
+integrations/zkcard/android/gradlew
+integrations/zkcard/android/gradlew.bat
+integrations/zkcard/android/gradle/wrapper/gradle-wrapper.jar
+integrations/zkcard/android/app/src/main/jniLibs
+# The app signing key reaches build environment only as a secret.
+integrations/zkcard/signing
