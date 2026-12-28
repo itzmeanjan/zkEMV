@@ -26,7 +26,7 @@ pub(crate) struct CardProfile {
 }
 
 impl CardProfile {
-    pub(crate) const ALL: [Self; 3] = [
+    pub(crate) const ALL: [Self; 4] = [
         Self {
             oda_method: OdaMethod::Fdda,
             package: "visa/fdda",
@@ -86,6 +86,28 @@ impl CardProfile {
                 country: 997,
                 card_type: CardType::Debit,
                 brand: "VISA",
+                commercial: false,
+            },
+        },
+        Self {
+            oda_method: OdaMethod::Cda,
+            package: "mastercard/cda",
+            fixture_name: "mastercard_cda",
+            test_vectors_module: "vectors",
+            application_id: "A0000000041010",
+            pan_without_check_digit: "999993000000000",
+            dynamic_signature_format: DDA_SIGNATURE_FORMAT,
+            dynamic_signature_source: "GENERATE AC",
+            application_interchange_profile: [0x19, 0x80],
+            signed_record: Some(SignedRecord {
+                sfi: 2,
+                number: 1,
+                layout: RecordLayout::Mastercard,
+            }),
+            bin_attributes: BinAttributes {
+                country: 996,
+                card_type: CardType::Credit,
+                brand: "MASTERCARD",
                 commercial: false,
             },
         },
