@@ -5,15 +5,17 @@ import 'package:flutter/services.dart';
 import 'package:zkcard/native/zkemv.dart';
 
 enum CardScheme {
-  visaFdda('visa_fdda', 'Visa', 'Visa fDDA'),
-  mastercardDda('mastercard_dda', 'Mastercard', 'Mastercard DDA');
+  visaFdda('visa_fdda', 'Visa', 'fdda'),
+  mastercardDda('mastercard_dda', 'Mastercard', 'dda');
 
-  const CardScheme(this.id, this.brand, this.label);
+  const CardScheme(this.id, this.brand, this.odaMethod);
 
-  /// The circuit package and the native library's scheme name.
+  /// The circuit package, which names the key files.
   final String id;
   final String brand;
-  final String label;
+
+  /// The native library's name for how the card signs.
+  final String odaMethod;
 
   static CardScheme fromId(String id) => values.firstWhere(
     (s) => s.id == id,
@@ -21,14 +23,14 @@ enum CardScheme {
   );
 }
 
-/// The origin every challenge is issued for and received from, so a card's nullifier in
-/// the verifier scope is stable across taps.
+/// The origin every challenge is issued for and received from, so a card's nullifier is
+/// stable across taps.
 const origin = 'zkcard.emv';
 
 abstract final class Prover {
   static const _assets = 'assets/generated';
 
-  /// Loads both schemes' keys, the CA table and the BIN table into the native library.
+  /// Loads both circuits' keys, the CA table and the BIN table into the native library.
   static Future<void> load() async {
     final blobs = <(String, Uint8List)>[
       for (final s in CardScheme.values) ...[

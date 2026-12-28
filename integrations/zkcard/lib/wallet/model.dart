@@ -17,7 +17,7 @@ class WalletCard {
     addedAt: DateTime.parse(j['addedAt']! as String),
   );
 
-  /// The card's nullifier in the `zkcard.emv` verifier scope: the same for every proof of
+  /// The card's nullifier for the origin `zkcard.emv`: the same for every proof of
   /// one card, so proofs group by it without keeping the PAN.
   final String id;
   final CardScheme scheme;
@@ -79,11 +79,13 @@ class ProofRecord {
   /// The verifier that requested the proof, as the prover authenticated it.
   final String origin;
 
-  /// The challenge's wire bytes, hex: scheme, nonce, month, Visa's transaction, scope.
+  /// The challenge's wire bytes, hex: nonce, month, context, requested attributes.
   final String challenge;
 
   /// `9F37`, hex.
   final String nonce;
+
+  /// The challenge's month, in UTC.
   final int year;
   final int month;
 

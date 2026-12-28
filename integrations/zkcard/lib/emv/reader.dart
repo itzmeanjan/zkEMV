@@ -16,7 +16,7 @@ class TapParams {
   /// `9F37`, 4 bytes.
   final Uint8List nonce;
 
-  /// `9F02` and `5F2A`: fixed, zero US dollars. A Visa card signs them.
+  /// `9F02` and `5F2A`: fixed, all zeros. A Visa card signs them.
   final Uint8List amount;
   final Uint8List currency;
 }
@@ -40,7 +40,8 @@ class CardRead {
     required this.identity,
     required this.rid,
     required this.caIndex,
-    required this.fields,
+    required this.signedRecords,
+    required this.objects,
   });
 
   final CardIdentity identity;
@@ -49,15 +50,33 @@ class CardRead {
   /// `8F`: the CA key the issuer certificate is signed with.
   final int caIndex;
 
-  /// The native library's `card` object: TLV values in hex.
-  final Map<String, Object> fields;
+  /// The records the card signed, in the order of the AFL.
+  final List<Uint8List> signedRecords;
+
+  /// TLV values by tag.
+  final Map<int, Uint8List> objects;
+
+  /// The native library's `card` object.
+  Map<String, Object> toJson() => {
+    'rid': hex(rid),
+    'ca_index': caIndex,
+    'oda_method': identity.scheme.odaMethod,
+    'signed_records': [for (final r in signedRecords) hex(r)],
+    'objects': {
+      for (final MapEntry(key: tag, :value) in objects.entries)
+        tag.toRadixString(16).padLeft(2, '0'): hex(value),
+    },
+  };
 }
 
 /// The card can't be proved; [reason] says why, for the user.
 class UnsupportedCard implements Exception {
-  UnsupportedCard(this.reason);
+  UnsupportedCard(this.reason, {this.details});
 
   final String reason;
+
+  /// The underlying message, if [reason] summarises one.
+  final String? details;
 
   @override
   String toString() => reason;
@@ -92,12 +111,22 @@ const _otherSchemes = {
   'a000000524': 'RuPay',
 };
 
-/// Key and field lengths in bytes that each circuit is compiled for.
-const _issuerCertLength = 248;
-const Map<CardScheme, ({int iccCert, int sdad})> _widths = {
-  CardScheme.visaFdda: (iccCert: 176, sdad: 128),
-  CardScheme.mastercardDda: (iccCert: 240, sdad: 144),
-};
+/// An application after SELECT, GET PROCESSING OPTIONS and READ RECORD.
+class _OpenApplication {
+  _OpenApplication({
+    required this.identity,
+    required this.aip,
+    required this.nodes,
+    required this.signedRecords,
+  });
+
+  final CardIdentity identity;
+
+  /// `82`: what the card supports.
+  final Uint8List aip;
+  final List<Tlv> nodes;
+  final List<Uint8List> signedRecords;
+}
 
 /// Runs one contactless EMV session: PPSE, SELECT, GET PROCESSING OPTIONS with the
 /// challenge, READ RECORD, and for Mastercard INTERNAL AUTHENTICATE with the nonce.
@@ -113,6 +142,31 @@ class EmvReader {
   }) async {
     final (:Uint8List aid, :CardScheme scheme, :String? ppseLabel) =
         await _selectPpse();
+    late final TapParams params;
+    final _OpenApplication app = await _open(
+      aid,
+      scheme,
+      ppseLabel,
+      terminal: () => _Terminal(params = challenge(scheme)),
+      onIdentified: onIdentified,
+    );
+    final Uint8List? sdad = switch (scheme) {
+      CardScheme.visaFdda => findTag(app.nodes, 0x9F4B)?.value,
+      CardScheme.mastercardDda => await _internalAuthenticate(
+        app.nodes,
+        params.nonce,
+      ),
+    };
+    return _assemble(app, aid, sdad);
+  }
+
+  Future<_OpenApplication> _open(
+    Uint8List aid,
+    CardScheme scheme,
+    String? ppseLabel, {
+    required _Terminal Function() terminal,
+    void Function(CardIdentity identity)? onIdentified,
+  }) async {
     final List<Tlv> fci = parseTlv(
       await _send('SELECT', [0x00, 0xA4, 0x04, 0x00, aid.length, ...aid, 0x00]),
     );
@@ -120,12 +174,7 @@ class EmvReader {
         _ascii(findTag(fci, 0x50)?.value) ?? ppseLabel ?? scheme.brand;
     onIdentified?.call(CardIdentity(scheme, label, null));
 
-    final TapParams params = challenge(scheme);
-    final terminal = _Terminal(params);
-    final List<int> pdol = [
-      for (final e in parseDol(findTag(fci, 0x9F38)?.value ?? Uint8List(0)))
-        ...terminal.valueFor(e.tag, e.length),
-    ];
+    final List<int> pdol = terminal().valuesFor(findTag(fci, 0x9F38)?.value);
     final List<Tlv> gpo = parseTlv(
       await _send('GET PROCESSING OPTIONS', [
         0x80, 0xA8, 0x00, 0x00, pdol.length + 2, 0x83, pdol.length, //
@@ -145,7 +194,7 @@ class EmvReader {
     }
 
     final nodes = [...gpo];
-    final staticData = BytesBuilder();
+    final signedRecords = <Uint8List>[];
     for (var i = 0; i + 3 < afl.length; i += 4) {
       final int sfi = afl[i] >> 3;
       final (int first, int last, int oda) = (
@@ -163,9 +212,9 @@ class EmvReader {
         // whole record.
         if (rec < first + oda) {
           if (sfi > 10) {
-            staticData.add(body);
+            signedRecords.add(body);
           } else if (record case [Tlv(tag: 0x70, :final value)]) {
-            staticData.add(value);
+            signedRecords.add(value);
           } else {
             throw UnsupportedCard('Malformed card records.');
           }
@@ -174,12 +223,12 @@ class EmvReader {
     }
     final identity = CardIdentity(scheme, label, _last4(nodes));
     onIdentified?.call(identity);
-
-    Uint8List? sdad = findTag(nodes, 0x9F4B)?.value;
-    if (scheme == CardScheme.mastercardDda) {
-      sdad = await _internalAuthenticate(nodes, params.nonce);
-    }
-    return _assemble(identity, aid, nodes, aip, staticData.takeBytes(), sdad);
+    return _OpenApplication(
+      identity: identity,
+      aip: aip,
+      nodes: nodes,
+      signedRecords: signedRecords,
+    );
   }
 
   Future<({Uint8List aid, CardScheme scheme, String? ppseLabel})>
@@ -244,88 +293,29 @@ class EmvReader {
     throw UnsupportedCard('Unsupported data layout.');
   }
 
-  CardRead _assemble(
-    CardIdentity identity,
-    Uint8List aid,
-    List<Tlv> nodes,
-    Uint8List aip,
-    Uint8List staticData,
-    Uint8List? sdad,
-  ) {
-    final CardScheme scheme = identity.scheme;
-    final ({int iccCert, int sdad}) widths = _widths[scheme]!;
-    Uint8List need(int tag) =>
-        findTag(nodes, tag)?.value ??
-        (throw UnsupportedCard('No offline authentication.'));
-    int exponent(int tag) => switch (need(tag)) {
-      [3] => 3,
-      _ => throw UnsupportedCard('Unsupported key exponent.'),
-    };
-    Uint8List sized(int tag, int length) {
-      final Uint8List v = need(tag);
-      if (v.length != length) {
-        throw UnsupportedCard('Unsupported key size.');
-      }
-      return v;
-    }
-
+  /// The native library checks the values; here only what the messages to the user need.
+  CardRead _assemble(_OpenApplication app, Uint8List aid, Uint8List? sdad) {
     if (sdad == null) {
       throw UnsupportedCard("Card didn't sign the challenge.");
     }
-    if (sdad.length != widths.sdad) {
-      throw UnsupportedCard('Unsupported key size.');
-    }
-    final int caIndex = switch (need(0x8F)) {
+    final int caIndex = switch (findTag(app.nodes, 0x8F)?.value) {
+      null => throw UnsupportedCard('No offline authentication.'),
       [final int i] => i,
       _ => throw UnsupportedCard('Malformed CA key index.'),
     };
-    final Map<String, Object> common = {
-      'issuer_pubkey_cert': hex(sized(0x90, _issuerCertLength)),
-      'issuer_pubkey_exponent': exponent(0x9F32),
-      'icc_pubkey_cert': hex(sized(0x9F46, widths.iccCert)),
-      'icc_pubkey_exponent': exponent(0x9F47),
-      'static_data_to_authenticate': hex(_staticData(nodes, aip, staticData)),
-      'signed_dynamic_app_data': hex(sdad),
-    };
-    final Map<String, Object> fields = switch (scheme) {
-      CardScheme.visaFdda => {
-        'scheme': scheme.id,
-        ...common,
-        'card_auth_related_data': hex(sized(0x9F69, 7)),
-      },
-      CardScheme.mastercardDda => {
-        'scheme': scheme.id,
-        ...common,
-        'issuer_pubkey_remainder': hex(sized(0x92, 28)),
-      },
-    };
+    final objects = <int, Uint8List>{0x82: app.aip, 0x9F4B: sdad};
+    for (final Tlv node in app.nodes) {
+      for (final Tlv n in node.walk()) {
+        if (n.children.isEmpty) objects.putIfAbsent(n.tag, () => n.value);
+      }
+    }
     return CardRead(
-      identity: identity,
+      identity: app.identity,
       rid: aid.sublist(0, 5),
       caIndex: caIndex,
-      fields: fields,
+      signedRecords: app.signedRecords,
+      objects: objects,
     );
-  }
-
-  /// Static data to be authenticated (EMV Book 3, 10.3): the ODA records, then the AIP when
-  /// the Static Data Authentication Tag List `9F4A` names it, the only tag Book 3 allows
-  /// there. Both circuits take at most 256 bytes.
-  static Uint8List _staticData(
-    List<Tlv> nodes,
-    Uint8List aip,
-    Uint8List records,
-  ) {
-    final Uint8List? tagList = findTag(nodes, 0x9F4A)?.value;
-    final bool withAip = switch (tagList) {
-      null => false,
-      [0x82] => true,
-      _ => throw UnsupportedCard('Unsupported data layout.'),
-    };
-    final out = Uint8List.fromList([...records, if (withAip) ...aip]);
-    if (out.length > 256) {
-      throw UnsupportedCard('Signed data too long.');
-    }
-    return out;
   }
 
   /// Sends [apdu]; returns the response body. Follows 61XX with GET RESPONSE and retries
@@ -375,13 +365,19 @@ class EmvReader {
 }
 
 /// The values the app offers as a terminal when a PDOL asks for them. From the terminal
-/// profile the real taps were captured with, but in the United States and USD.
+/// profile the real taps were captured with, but in the United States.
 class _Terminal {
   _Terminal(this.params);
 
   final TapParams params;
 
-  Uint8List valueFor(int tag, int length) {
+  /// The values that a data object list asks for, one after the other.
+  List<int> valuesFor(Uint8List? dol) => [
+    for (final e in parseDol(dol ?? Uint8List(0)))
+      ..._valueFor(e.tag, e.length),
+  ];
+
+  Uint8List _valueFor(int tag, int length) {
     final List<int>? v = _raw(tag);
     final out = Uint8List(length);
     if (v != null) out.setRange(0, v.length < length ? v.length : length, v);

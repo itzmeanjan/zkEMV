@@ -60,11 +60,14 @@ class TapSession extends ValueNotifier<TapStatus> {
 
   Future<void> run(Transceive transceive) async {
     int? issued;
+    final DateTime month = DateTime.now().toUtc();
     try {
       String? challenge;
       final CardRead read = await EmvReader(transceive).read(
         challenge: (_) {
-          final ({String challenge, int id, TapParams params}) c = _issue();
+          final ({String challenge, int id, TapParams params}) c = _issue(
+            month,
+          );
           issued = c.id;
           challenge = c.challenge;
           return c.params;
@@ -75,32 +78,29 @@ class TapSession extends ValueNotifier<TapStatus> {
       await const MethodChannel('zkcard/haptics').invokeMethod('pulse', 60);
       value = value.copyWith(TapPhase.proving, identity: read.identity);
 
-      final Map<String, Object> ca = {
-        'challenge': challenge!,
-        'origin': origin,
-        'rid': hex(read.rid),
-        'index': read.caIndex,
-      };
-      try {
-        Zkemv.callJson('check_ca', input: ca);
-      } on ZkemvException {
-        throw UnsupportedCard('Unknown CA key.');
-      }
       await keys;
+      final Map<String, Object> card = read.toJson();
+      try {
+        Zkemv.callJson('check_card', input: {'card': card});
+      } on ZkemvException catch (e) {
+        throw UnsupportedCard('Unsupported card.', details: e.message);
+      }
       final (Uint8List proof, Duration prove) = await Isolate.run(
-        _proveTask({...ca, 'card': read.fields}),
+        _proveTask({
+          'challenge': challenge!,
+          'origin': origin,
+          'year': month.year,
+          'month': month.month,
+          'card': card,
+        }),
       );
 
       value = value.copyWith(TapPhase.verifying);
-      final Map<String, Object> verifyRequest = {...ca, 'id': issued!}
-        ..remove('challenge');
-      final (String? nullifier, Duration verify) = await Isolate.run(
-        _verifyTask(verifyRequest, proof),
+      final (String cardId, Duration verify) = await Isolate.run(
+        _verifyTask({'id': issued!}, proof),
       );
       issued = null;
 
-      final String cardId =
-          nullifier ?? (throw ZkemvException('proof has no nullifier'));
       final bool newCard = !store.cards.any((c) => c.id == cardId);
       final now = DateTime.now();
       await store.add(
@@ -117,8 +117,8 @@ class TapSession extends ValueNotifier<TapStatus> {
           origin: origin,
           challenge: challenge!,
           nonce: hex(_nonceOf(challenge!)),
-          year: now.year,
-          month: now.month,
+          year: month.year,
+          month: month.month,
           rid: hex(read.rid),
           caIndex: read.caIndex,
           prove: prove,
@@ -150,21 +150,20 @@ class TapSession extends ValueNotifier<TapStatus> {
 
   /// The app is its own verifier for now: it issues the challenge, and the prover side
   /// reads it back as a received one.
-  static ({int id, String challenge, TapParams params}) _issue() {
-    final now = DateTime.now();
+  static ({int id, String challenge, TapParams params}) _issue(DateTime month) {
     final Map<String, Object?> issued = Zkemv.callJson(
       'issue',
-      input: {
-        'origin': origin,
-        'scope': 'verifier',
-        'year': now.year,
-        'month': now.month,
-      },
+      input: {'origin': origin, 'year': month.year, 'month': month.month},
     );
     final challenge = issued['challenge']! as String;
     final Map<String, Object?> r = Zkemv.callJson(
       'receive',
-      input: {'challenge': challenge, 'origin': origin},
+      input: {
+        'challenge': challenge,
+        'origin': origin,
+        'year': month.year,
+        'month': month.month,
+      },
     );
     Uint8List bytes(String key) => fromHex(r[key]! as String);
     return (
@@ -188,7 +187,7 @@ class TapSession extends ValueNotifier<TapStatus> {
     return (proof, sw.elapsed);
   };
 
-  static (String?, Duration) Function() _verifyTask(
+  static (String, Duration) Function() _verifyTask(
     Map<String, Object> request,
     Uint8List proof,
   ) => () {
@@ -198,7 +197,7 @@ class TapSession extends ValueNotifier<TapStatus> {
       input: request,
       blob: proof,
     );
-    return (out['nullifier'] as String?, sw.elapsed);
+    return (out['nullifier']! as String, sw.elapsed);
   };
 
   /// `Challenge::to_bytes` starts with the 4-byte nonce.
@@ -208,9 +207,9 @@ class TapSession extends ValueNotifier<TapStatus> {
   /// Another tap gives an unsupported card the same answer, so it isn't offered.
   static ({String error, String? details, bool retry}) _describe(Object e) =>
       switch (e) {
-        UnsupportedCard(:final reason) => (
+        UnsupportedCard(:final reason, :final details) => (
           error: reason,
-          details: null,
+          details: details,
           retry: false,
         ),
         CardLost() => (
