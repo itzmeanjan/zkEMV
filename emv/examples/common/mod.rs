@@ -1,7 +1,7 @@
 #[path = "../../tests/common/mock.rs"]
 mod mock;
 
-use emv::{BinTable, CaTable, Challenge, CompiledCircuit, Issued, Proof, ProvingKeys, Verified, VerifyingKeys, YearMonth};
+use emv::{BinTable, CaTable, Challenge, CompiledCircuit, Issued, Origin, Proof, ProvingKeys, Verified, VerifyingKeys, YearMonth};
 use mock::MockTap;
 pub(crate) use mock::TestCircuit;
 use time::OffsetDateTime;
@@ -42,7 +42,7 @@ pub(crate) fn prepare() -> emv::Result<(Phone, Verifier)> {
 
 impl Phone {
     pub(crate) fn respond(&self, tapped_card: TestCircuit, challenge: &[u8], authenticated_origin: &str) -> emv::Result<Response> {
-        let challenge = Challenge::from_bytes(challenge, authenticated_origin, current_month()?)?;
+        let challenge = Challenge::from_bytes(challenge, Origin::try_from(authenticated_origin)?, current_month()?)?;
         let tap = MockTap::of_circuit(&challenge, tapped_card);
         let proof = self.proving_keys.prove(&challenge, &tap.ca_key, &tap.card()?, Some(&bin_table()?))?;
         Ok(Response { proof: proof.to_bytes()? })

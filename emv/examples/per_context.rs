@@ -3,14 +3,14 @@ mod common;
 use std::collections::HashSet;
 
 use common::{ORIGIN, TestCircuit, current_month, prepare};
-use emv::{Challenge, Context};
+use emv::{Challenge, Context, Origin};
 
 fn main() -> emv::Result<()> {
     let (phone, verifier) = prepare()?;
     let mut voted = HashSet::new();
 
     for name in ["poll-2026-10", "poll-2026-10", "poll-2026-11"] {
-        let challenge = Challenge::issue(ORIGIN, current_month()?)?.with_context(Context::try_from(name)?);
+        let challenge = Challenge::issue(Origin::try_from(ORIGIN)?, current_month()?)?.with_context(Context::try_from(name)?);
         let response = phone.respond(TestCircuit::VisaFdda, &challenge.to_bytes(), ORIGIN)?;
         let nullifier = verifier.check(challenge, &response)?.nullifier;
 

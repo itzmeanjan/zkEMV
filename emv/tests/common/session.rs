@@ -1,4 +1,4 @@
-use emv::{Challenge, Issued, Received, YearMonth};
+use emv::{Challenge, Issued, Origin, Received, YearMonth};
 
 pub(crate) const ORIGIN: &str = "verifier.example";
 
@@ -11,7 +11,7 @@ pub(crate) fn issue() -> Challenge<Issued> {
 }
 
 pub(crate) fn issue_in_month(current_month: YearMonth) -> Challenge<Issued> {
-    Challenge::issue(ORIGIN, current_month).unwrap()
+    Challenge::issue(Origin::try_from(ORIGIN).unwrap(), current_month).unwrap()
 }
 
 pub(crate) fn receive(challenge: &Challenge<Issued>) -> Challenge<Received> {
@@ -19,5 +19,10 @@ pub(crate) fn receive(challenge: &Challenge<Issued>) -> Challenge<Received> {
 }
 
 pub(crate) fn receive_at(challenge: &Challenge<Issued>, authenticated_origin: &str) -> Challenge<Received> {
-    Challenge::from_bytes(&challenge.to_bytes(), authenticated_origin, challenge.current_month()).unwrap()
+    Challenge::from_bytes(
+        &challenge.to_bytes(),
+        Origin::try_from(authenticated_origin).unwrap(),
+        challenge.current_month(),
+    )
+    .unwrap()
 }
