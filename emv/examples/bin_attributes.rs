@@ -7,11 +7,11 @@ fn main() -> emv::Result<()> {
     let root = bin_table()?.root();
     println!("BIN table root 0x{}", const_hex::encode(root.to_be_bytes()));
 
+    let (phone, verifier) = prepare()?;
     for circuit in TestCircuit::ALL {
-        let (phone, verifier) = prepare(circuit)?;
         let challenge = Challenge::issue(ORIGIN, current_month()?)?.request_attributes(root, RequestedAttributes::CARD_TYPE | RequestedAttributes::COMMERCIAL);
 
-        let response = phone.respond(&challenge.to_bytes(), ORIGIN)?;
+        let response = phone.respond(circuit, &challenge.to_bytes(), ORIGIN)?;
         let disclosed = verifier.check(challenge, &response)?.disclosed_attributes;
         assert_eq!((disclosed.numeric_country_code, disclosed.brand_code), (None, None));
 
