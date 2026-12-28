@@ -25,6 +25,9 @@ pub enum Error {
     #[error("a context must be 1 to 255 bytes")]
     InvalidContextLength,
 
+    #[error("an origin must be a DNS host name, without a scheme, port or trailing dot")]
+    InvalidOrigin,
+
     #[error("the OS random number generator failed: {0}")]
     RandomNumberGenerator(#[source] Box<dyn std::error::Error + Send + Sync>),
 

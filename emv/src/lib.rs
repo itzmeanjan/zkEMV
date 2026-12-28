@@ -26,6 +26,7 @@ mod key_set;
 mod keys;
 mod layout;
 mod nullifier;
+mod origin;
 mod pan;
 mod witness;
 
@@ -39,3 +40,4 @@ pub use error::{Error, Result};
 pub use key_set::{ProvingKeys, VerifyingKeys};
 pub use keys::{CompiledCircuit, Proof, ProvingKey, Verified, VerifyingKey};
 pub use nullifier::Nullifier;
+pub use origin::Origin;

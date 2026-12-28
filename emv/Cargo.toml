@@ -16,6 +16,7 @@ ark-bn254 = "=0.6.0"
 ark-ff = "=0.6.0"
 const-hex = "=1.19.3"
 getrandom = "=0.4.3"
+idna = "=1.1.0"
 postcard = { version = "=1.1.3", default-features = false, features = ["alloc"] }
 provekit-common = "=1.0.3"
 provekit-prover = "=1.0.3"

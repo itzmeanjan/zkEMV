@@ -1447,6 +1447,7 @@ dependencies = [
  "const-hex",
  "criterion",
  "getrandom 0.4.3",
+ "idna",
  "num-bigint 0.5.1",
  "postcard",
  "provekit-common",
