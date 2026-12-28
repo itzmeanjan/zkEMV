@@ -4,7 +4,7 @@ use emv::{BinRoot, CaKey, Challenge, Context, Error, Issued, Proof, RequestedAtt
 
 #[path = "common/session.rs"]
 mod session;
-use session::{ORIGIN, issue, receive, receive_at};
+use session::{ORIGIN, issue, issue_in_month, receive, receive_at, today};
 
 const OTHER_ORIGIN: &str = "other.example";
 
@@ -36,7 +36,7 @@ fn with_byte(challenge: &[u8], offset: usize, value: u8) -> Vec<u8> {
 }
 
 fn malformation(challenge: &[u8]) -> &'static str {
-    match Challenge::from_bytes(challenge, ORIGIN) {
+    match Challenge::from_bytes(challenge, ORIGIN, today()) {
         Err(Error::MalformedChallenge(reason)) => reason,
         Err(other) => panic!("{challenge:02x?}: {other}"),
         Ok(_) => panic!("{challenge:02x?}: accepted"),
@@ -142,8 +142,17 @@ fn malformed_challenges_are_rejected() {
 fn challenge_of_an_invalid_month_is_rejected() {
     let challenge = issue().to_bytes();
     for (offset, value) in [(MONTH_OFFSET, 0), (MONTH_OFFSET, 13), (YEAR_OFFSET, 100)] {
-        let error = Challenge::from_bytes(&with_byte(&challenge, offset, value), ORIGIN).unwrap_err();
+        let error = Challenge::from_bytes(&with_byte(&challenge, offset, value), ORIGIN, today()).unwrap_err();
         assert!(matches!(error, Error::InvalidYearMonth { .. }), "byte {offset} is {value}: {error}");
+    }
+}
+
+#[test]
+fn challenge_of_another_month_is_rejected() {
+    for (year, month) in [(2026, 8), (2026, 10), (2025, 9), (2027, 9)] {
+        let challenge = issue_in_month(YearMonth::new(year, month).unwrap()).to_bytes();
+        let error = Challenge::from_bytes(&challenge, ORIGIN, today()).unwrap_err();
+        assert!(matches!(error, Error::WrongMonth), "{year}-{month}: {error}");
     }
 }
 

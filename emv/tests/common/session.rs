@@ -2,7 +2,7 @@ use emv::{Challenge, Issued, Received, YearMonth};
 
 pub(crate) const ORIGIN: &str = "verifier.example";
 
-fn today() -> YearMonth {
+pub(crate) fn today() -> YearMonth {
     YearMonth::new(2026, 9).unwrap()
 }
 
@@ -19,5 +19,5 @@ pub(crate) fn receive(challenge: &Challenge<Issued>) -> Challenge<Received> {
 }
 
 pub(crate) fn receive_at(challenge: &Challenge<Issued>, authenticated_origin: &str) -> Challenge<Received> {
-    Challenge::from_bytes(&challenge.to_bytes(), authenticated_origin).unwrap()
+    Challenge::from_bytes(&challenge.to_bytes(), authenticated_origin, challenge.current_month()).unwrap()
 }

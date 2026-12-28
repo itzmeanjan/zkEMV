@@ -11,7 +11,7 @@ use sha1::{Digest, Sha1};
 mod common;
 use common::{
     mock::{self, MockTap, circuit_name},
-    session::{ORIGIN, issue, issue_in_month, receive, receive_at},
+    session::{ORIGIN, issue, issue_in_month, receive, receive_at, today},
 };
 
 const VISA_WITH_STATIC_DATA_FIXTURE: &str = "visa_fdda_oda";
@@ -275,16 +275,18 @@ fn proof_for_another_challenge_is_rejected() {
 
 #[test]
 fn altered_challenge_is_rejected() {
-    for (scheme, altered_offset) in [
-        (Scheme::VisaFdda, FIRST_NONCE_BYTE_OFFSET),
-        (Scheme::VisaFdda, MONTH_OFFSET),
-        (Scheme::MastercardDda, LAST_NONCE_BYTE_OFFSET),
-        (Scheme::MastercardDda, YEAR_OFFSET),
+    let altered_month = YearMonth::new(2026, 8).unwrap();
+    let altered_year = YearMonth::new(2027, 9).unwrap();
+    for (scheme, altered_offset, prover_month) in [
+        (Scheme::VisaFdda, FIRST_NONCE_BYTE_OFFSET, today()),
+        (Scheme::VisaFdda, MONTH_OFFSET, altered_month),
+        (Scheme::MastercardDda, LAST_NONCE_BYTE_OFFSET, today()),
+        (Scheme::MastercardDda, YEAR_OFFSET, altered_year),
     ] {
         let issued = issue();
         let mut bytes = issued.to_bytes();
         bytes[altered_offset] ^= 1;
-        let altered = Challenge::from_bytes(&bytes, ORIGIN).unwrap();
+        let altered = Challenge::from_bytes(&bytes, ORIGIN, prover_month).unwrap();
         let proof = prove(&altered, scheme).unwrap();
         let error = verify(issued, scheme, &proof).unwrap_err();
         assert!(matches!(error, Error::PublicInputsMismatch), "{scheme:?} byte {altered_offset}: {error}");
@@ -645,7 +647,7 @@ fn altered_disclosure_is_rejected() {
     let mut bytes = issued.to_bytes();
     let attributes_offset = bytes.len() - BIN_ROOT_BYTE_LEN - ATTRIBUTES_BYTE_LEN;
     bytes[attributes_offset] = COUNTRY_ATTRIBUTE_BIT;
-    let altered = Challenge::from_bytes(&bytes, ORIGIN).unwrap();
+    let altered = Challenge::from_bytes(&bytes, ORIGIN, today()).unwrap();
     assert_eq!(altered.requested_attributes(), Some(RequestedAttributes::COUNTRY));
 
     let proof = prove(&altered, Scheme::VisaFdda).unwrap();
