@@ -7,7 +7,7 @@
 //!                 <----------  link zkcard://request?u=<request URL>, QR code
 //!                                                       <----------  GET <request URL>
 //!                              {"challenge": hex}       ---------->  taps, proves
-//!                                                       <----------  POST <request URL>?rid=..&index=..
+//!                                                       <----------  POST <request URL>
 //!                              verifies                 ---------->  {"verified": true} or 422
 //! GET /requests/{id}/status -> outcome: nullifier, BIN attributes
 //! ```
@@ -44,7 +44,7 @@ use axum::{
     response::Html,
     routing::{get, post},
 };
-use emv::{BinTable, CaTable, VerifyingKey};
+use emv::{BinTable, CaTable, VerifyingKeys};
 
 pub use public_url::PublicUrl;
 
@@ -59,8 +59,8 @@ pub struct Config {
     pub ca_table: CaTable,
     /// The BIN table whose root disclosure requests name; the app ships the same table.
     pub bin_table: BinTable,
-    /// One per scheme whose cards are accepted; the app's proving keys' counterparts.
-    pub verifying_keys: Vec<VerifyingKey>,
+    /// One per circuit whose proofs are accepted; the app's proving keys' counterparts.
+    pub verifying_keys: VerifyingKeys,
     /// How long a request can be answered.
     pub ttl: Duration,
 }

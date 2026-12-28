@@ -3,15 +3,14 @@ use std::sync::Arc;
 use axum::{
     Json,
     body::Bytes,
-    extract::{Path, Query, State},
+    extract::{Path, State},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use emv::{BinTable, CardType, Challenge, Disclosed, Disclosure, Scope, Verified, YearMonth};
+use emv::{BinTable, CardType, Challenge, Context, CountryCode, DisclosedAttributes, RequestedAttributes, YearMonth};
 use qrcode::{QrCode, render::svg};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 
 use crate::{
@@ -24,7 +23,6 @@ const QR_MIN_PIXEL_LEN: u32 = 240;
 
 pub(crate) struct Server {
     public_url: PublicUrl,
-    origin: String,
     bin_table: BinTable,
     verifier: Verifier,
     requests: Requests,
@@ -33,7 +31,6 @@ pub(crate) struct Server {
 impl Server {
     pub(crate) fn new(config: Config) -> Self {
         Self {
-            origin: config.public_url.origin(),
             public_url: config.public_url,
             bin_table: config.bin_table,
             verifier: Verifier::new(config.ca_table, config.verifying_keys),
@@ -73,25 +70,6 @@ impl IntoResponse for ApiError {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum ScopeRequest {
-    Unlinkable,
-    Verifier,
-    /// The event's name; its id is the name's SHA-256.
-    Event(String),
-}
-
-impl From<ScopeRequest> for Scope {
-    fn from(s: ScopeRequest) -> Self {
-        match s {
-            ScopeRequest::Unlinkable => Self::Unlinkable,
-            ScopeRequest::Verifier => Self::Verifier,
-            ScopeRequest::Event(name) => Self::Event(Sha256::digest(name.as_bytes()).into()),
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
 enum Attribute {
     Country,
     CardType,
@@ -99,7 +77,7 @@ enum Attribute {
     Commercial,
 }
 
-impl From<&Attribute> for Disclosure {
+impl From<&Attribute> for RequestedAttributes {
     fn from(a: &Attribute) -> Self {
         match a {
             Attribute::Country => Self::COUNTRY,
@@ -112,7 +90,8 @@ impl From<&Attribute> for Disclosure {
 
 #[derive(Deserialize)]
 pub(crate) struct CreateRequest {
-    scope: ScopeRequest,
+    /// Narrows the nullifier's scope from the origin to this context of the origin.
+    context: Option<String>,
     #[serde(default)]
     disclose: Vec<Attribute>,
 }
@@ -127,10 +106,14 @@ pub(crate) struct Created {
 
 pub(crate) async fn create(State(server): State<Arc<Server>>, Json(request): Json<CreateRequest>) -> Result<Json<Created>, ApiError> {
     let today = today().ok_or(ApiError::Internal("the clock is outside 2000 to 2099".to_owned()))?;
-    let disclosure = request.disclose.iter().fold(Disclosure::NONE, |d, a| d | a.into());
-    let challenge = Challenge::issue(&server.origin, request.scope.into(), today)
-        .map_err(|e| ApiError::Internal(e.to_string()))?
-        .disclose(server.bin_table.root(), disclosure);
+    let mut challenge = Challenge::issue(server.public_url.origin().clone(), today).map_err(|e| ApiError::Internal(e.to_string()))?;
+    if let Some(context) = request.context {
+        let context = Context::try_from(context.as_str()).map_err(|_| ApiError::BadRequest("context must be 1 to 255 bytes"))?;
+        challenge = challenge.with_context(context);
+    }
+    if let Some(requested) = request.disclose.iter().map(RequestedAttributes::from).reduce(|all, attribute| all | attribute) {
+        challenge = challenge.request_attributes(server.bin_table.root(), requested);
+    }
     let id = server.requests.issue(challenge).map_err(|e| ApiError::Internal(e.to_string()))?;
     let link = server.public_url.link(id);
     let qr_svg = QrCode::new(link.as_bytes())
@@ -164,33 +147,18 @@ pub(crate) async fn challenge(State(server): State<Arc<Server>>, Path(id): Path<
     }))
 }
 
-#[derive(Deserialize)]
-pub(crate) struct AnswerQuery {
-    rid: String,
-    index: String,
-}
-
 #[derive(Serialize)]
 pub(crate) struct Answered {
     verified: bool,
 }
 
-/// The body is [`emv::Proof::to_bytes`]. A malformed query leaves the request open; any
-/// proof uses it up.
-pub(crate) async fn answer(
-    State(server): State<Arc<Server>>,
-    Path(id): Path<String>,
-    Query(query): Query<AnswerQuery>,
-    proof: Bytes,
-) -> Result<Json<Answered>, ApiError> {
+/// The body is [`emv::Proof::to_bytes`]. Any proof uses the request up.
+pub(crate) async fn answer(State(server): State<Arc<Server>>, Path(id): Path<String>, proof: Bytes) -> Result<Json<Answered>, ApiError> {
     let id: RequestId = id.parse()?;
-    let rid = const_hex::decode_to_array::<_, 5>(&query.rid).map_err(|_| ApiError::BadRequest("rid must be 5 bytes in hex"))?;
-    let [index] = const_hex::decode_to_array::<_, 1>(&query.index).map_err(|_| ApiError::BadRequest("index must be 1 byte in hex"))?;
-
     let (challenge, ticket) = server.requests.take(id)?;
     let verifying = Arc::clone(&server);
-    let outcome = match tokio::task::spawn_blocking(move || verifying.verifier.verify(challenge, rid, index, &proof)).await {
-        Ok(verified) => verified.map_err(|e| e.to_string()),
+    let outcome = match tokio::task::spawn_blocking(move || verifying.verifier.verify(challenge, &proof)).await {
+        Ok(verified) => verified.map(Arc::new).map_err(|e| e.to_string()),
         Err(e) => {
             tracing::error!(%id, "verification task failed: {e}");
             Err("verification failed".to_owned())
@@ -209,7 +177,7 @@ pub(crate) async fn answer(
 pub(crate) enum StatusView {
     Pending,
     Verifying,
-    Verified { nullifier: Option<String>, bin: BinView },
+    Verified { nullifier: String, bin: BinView },
     Rejected { error: String },
     Expired,
 }
@@ -224,15 +192,15 @@ pub(crate) struct BinView {
 }
 
 impl BinView {
-    fn new(d: Disclosed, bins: &BinTable) -> Self {
+    fn new(d: DisclosedAttributes, bins: &BinTable) -> Self {
         Self {
-            country: d.country,
+            country: d.numeric_country_code.map(CountryCode::to_u16),
             card_type: d.card_type.map(|t| match t {
                 CardType::Credit => "credit",
                 CardType::Debit => "debit",
                 CardType::Prepaid => "prepaid",
             }),
-            brand: d.brand.and_then(|code| bins.brand(code)).map(str::to_owned),
+            brand: d.brand_code.and_then(|code| bins.brand_name(code)).map(str::to_owned),
             commercial: d.commercial,
         }
     }
@@ -242,9 +210,9 @@ pub(crate) async fn status(State(server): State<Arc<Server>>, Path(id): Path<Str
     Ok(Json(match server.requests.status(id.parse()?)? {
         Status::Pending => StatusView::Pending,
         Status::Verifying => StatusView::Verifying,
-        Status::Verified(Verified { nullifier, bin }) => StatusView::Verified {
-            nullifier: nullifier.map(|n| const_hex::encode(n.to_bytes())),
-            bin: BinView::new(bin, &server.bin_table),
+        Status::Verified(verified) => StatusView::Verified {
+            nullifier: const_hex::encode(verified.nullifier.to_be_bytes()),
+            bin: BinView::new(verified.disclosed_attributes, &server.bin_table),
         },
         Status::Rejected(error) => StatusView::Rejected { error },
         Status::Expired => StatusView::Expired,

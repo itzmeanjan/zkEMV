@@ -1,10 +1,12 @@
 use std::{fmt, str::FromStr};
 
+use emv::Origin;
+
 use crate::{Error, requests::RequestId};
 
-/// zkCard accepts plain HTTP only from these: over `adb reverse`, they are the computer on
+/// zkCard accepts plain HTTP only from this host: over `adb reverse`, it is the computer on
 /// the other end of the USB cable.
-const LOOPBACK_HOSTS: [&str; 2] = ["localhost", "127.0.0.1"];
+const LOOPBACK_HOST: &str = "localhost";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Protocol {
@@ -34,19 +36,16 @@ impl Protocol {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PublicUrl {
     protocol: Protocol,
-    host: String,
+    origin: Origin,
     /// `None` for the protocol's default port.
     port: Option<u16>,
 }
 
 impl PublicUrl {
-    /// `host`, or `host:port` for a port other than the protocol's default.
+    /// The host name, without the protocol and the port.
     #[must_use]
-    pub fn origin(&self) -> String {
-        match self.port {
-            Some(port) => format!("{}:{port}", self.host),
-            None => self.host.clone(),
-        }
+    pub fn origin(&self) -> &Origin {
+        &self.origin
     }
 
     pub(crate) fn request_url(&self, id: RequestId) -> String {
@@ -64,8 +63,9 @@ impl FromStr for PublicUrl {
 
     /// # Errors
     ///
-    /// [`Error::PublicUrl`]: not `http(s)://host[:port]` with an optional trailing `/`, or
-    /// plain HTTP to a host other than `localhost` or `127.0.0.1`.
+    /// [`Error::PublicUrl`]: not `http(s)://host[:port]` with a DNS host name and an optional
+    /// trailing `/`, or
+    /// plain HTTP to a host other than `localhost`.
     fn from_str(s: &str) -> Result<Self, Error> {
         let (protocol, rest) = if let Some(rest) = s.strip_prefix("https://") {
             (Protocol::Https, rest)
@@ -82,16 +82,13 @@ impl FromStr for PublicUrl {
             ),
             None => (authority, None),
         };
-        if host.is_empty() || !host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-') {
-            return Err(Error::PublicUrl("a host name or IPv4 address, with no path, query or user"));
-        }
-        let host = host.to_ascii_lowercase();
-        if protocol == Protocol::Http && !LOOPBACK_HOSTS.contains(&host.as_str()) {
-            return Err(Error::PublicUrl("zkCard accepts plain HTTP only from localhost or 127.0.0.1"));
+        let origin = Origin::try_from(host).map_err(|_| Error::PublicUrl("a DNS host name, with no path, query or user"))?;
+        if protocol == Protocol::Http && origin.as_ref() != LOOPBACK_HOST {
+            return Err(Error::PublicUrl("zkCard accepts plain HTTP only from localhost"));
         }
         Ok(Self {
             protocol,
-            host,
+            origin,
             port: port.filter(|&p| p != protocol.default_port()),
         })
     }
@@ -99,7 +96,11 @@ impl FromStr for PublicUrl {
 
 impl fmt::Display for PublicUrl {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}://{}", self.protocol.name(), self.origin())
+        write!(f, "{}://{}", self.protocol.name(), self.origin.as_ref())?;
+        match self.port {
+            Some(port) => write!(f, ":{port}"),
+            None => Ok(()),
+        }
     }
 }
 

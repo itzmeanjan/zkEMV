@@ -2,7 +2,7 @@ use std::{
     collections::HashMap,
     fmt,
     str::FromStr,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -49,7 +49,7 @@ pub(crate) struct Ticket(RequestId);
 pub(crate) enum Status {
     Pending,
     Verifying,
-    Verified(Verified),
+    Verified(Arc<Verified>),
     Rejected(String),
     Expired,
 }
@@ -57,7 +57,7 @@ pub(crate) enum Status {
 enum State {
     Pending(Challenge<Issued>),
     Verifying,
-    Answered(Result<Verified, String>),
+    Answered(Result<Arc<Verified>, String>),
 }
 
 struct Entry {
@@ -122,7 +122,7 @@ impl Requests {
         }
     }
 
-    pub(crate) fn record(&self, Ticket(id): Ticket, outcome: Result<Verified, String>) {
+    pub(crate) fn record(&self, Ticket(id): Ticket, outcome: Result<Arc<Verified>, String>) {
         if let Some(entry) = self.entries().get_mut(&id) {
             entry.state = State::Answered(outcome);
         }
@@ -135,7 +135,7 @@ impl Requests {
             State::Pending(_) if self.expired(entry) => Status::Expired,
             State::Pending(_) => Status::Pending,
             State::Verifying => Status::Verifying,
-            State::Answered(Ok(verified)) => Status::Verified(*verified),
+            State::Answered(Ok(verified)) => Status::Verified(Arc::clone(verified)),
             State::Answered(Err(error)) => Status::Rejected(error.clone()),
         })
     }

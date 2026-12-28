@@ -1466,8 +1466,9 @@ dependencies = [
  "ark-ff 0.6.0",
  "const-hex",
  "getrandom 0.4.3",
+ "idna",
  "num-bigint 0.5.1",
- "num-integer",
+ "postcard",
  "provekit-common",
  "provekit-prover",
  "provekit-r1cs-compiler",
@@ -1479,6 +1480,7 @@ dependencies = [
  "sha1",
  "taceo-poseidon2",
  "thiserror 2.0.21",
+ "zstd",
 ]
 
 [[package]]
@@ -3140,9 +3142,9 @@ dependencies = [
 
 [[package]]
 name = "provekit-common"
-version = "1.0.2"
+version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e252850a461c65ab2c37b0414e845abb02d4a550d396e60c4f8693f56e196752"
+checksum = "0d2f3f4d4fb6a6d5d538ac77201a63c5fa2d661cc9a2fd67c0f1614f0492df93"
 dependencies = [
  "anyhow",
  "ark-bn254",
@@ -3175,9 +3177,9 @@ dependencies = [
 
 [[package]]
 name = "provekit-prover"
-version = "1.0.2"
+version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4e5bd93aaba4cc61d5c1d208afc1fe3994821c471fd2193c6aef0fce39178427"
+checksum = "6dd07328955323503b43aeb38b546f913426d8b80aeba3dfcde1210b86bdd943"
 dependencies = [
  "anyhow",
  "ark-ff 0.6.0",
@@ -3196,9 +3198,9 @@ dependencies = [
 
 [[package]]
 name = "provekit-r1cs-compiler"
-version = "1.0.2"
+version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce6d273811128b2a5742b82a7253c804bec3c8caf1c374df3d6d92a681ca721e"
+checksum = "88cc475920fe068b5ce12ec0f5d18533109145488f668955658ef7aafc97b2fb"
 dependencies = [
  "anyhow",
  "ark-bn254",
@@ -3249,9 +3251,9 @@ dependencies = [
 
 [[package]]
 name = "provekit-verifier"
-version = "1.0.2"
+version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eb25ec252f3e221852a40ad2c202fbf9cd8035402386558107c9fce1b4eb8033"
+checksum = "724e15964dbd7fd94d2592643ae077f3106562e3f02d1fafb03432693146f0ca"
 dependencies = [
  "anyhow",
  "ark-std 0.6.0",
@@ -5779,7 +5781,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1",
- "sha2 0.11.0",
  "thiserror 2.0.21",
  "time",
  "tokio",
@@ -5801,27 +5802,27 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zstd"
-version = "0.13.3"
+version = "0.14.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e91ee311a569c327171651566e07972200e76fcfe2242a4fa446149a3881c08a"
+checksum = "465cb081cac3a28a84ef547702dba1fe0f4a9f22e4e57a0b675ceee028c2af80"
 dependencies = [
  "zstd-safe",
 ]
 
 [[package]]
 name = "zstd-safe"
-version = "7.3.0"
+version = "8.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "64d80649ab6db9d9f6f9c80a40becd948eda4714a0a5ac8c4d157a32231c7882"
+checksum = "0f95732a2aa71ff534f91aeeab9563307c63f6cf74e84c6dac899e6bcdec8fcc"
 dependencies = [
  "zstd-sys",
 ]
 
 [[package]]
 name = "zstd-sys"
-version = "2.1.2+zstd.1.5.7"
+version = "2.2.1+zstd.1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "481ada9c543b2323cbb7bbdbb5249177fbf0188ed959ed2c15e4b22421c84ed3"
+checksum = "f2942abde77c8e89708627091e1001f664c8f50e4979ca99d0d30a4ee5f40127"
 dependencies = [
  "cc",
  "pkg-config",

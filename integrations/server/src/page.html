@@ -35,9 +35,7 @@
     <form id="create">
       <fieldset>
         <legend>Nullifier scope</legend>
-        <label><input type="radio" name="scope" value="unlinkable"> Unlinkable: card presence only</label>
-        <label><input type="radio" name="scope" value="verifier" checked> Verifier: recognise the card on later visits</label>
-        <label><input type="radio" name="scope" value="event"> Event:<input type="text" id="event" placeholder="poll-2026-11"></label>
+        <label>Context, empty for the whole site:<input type="text" id="context" maxlength="255" placeholder="poll-2026-11"></label>
       </fieldset>
       <fieldset>
         <legend>Disclose from the BIN table</legend>
@@ -66,12 +64,10 @@ $("create").addEventListener("submit", async (event) => {
   event.preventDefault();
   clearInterval(polling);
   const form = new FormData(event.target);
-  let scope = form.get("scope");
-  if (scope === "event") scope = { event: $("event").value || "event" };
   const response = await fetch("/requests", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ scope, disclose: form.getAll("disclose") }),
+    body: JSON.stringify({ context: $("context").value || null, disclose: form.getAll("disclose") }),
   });
   const created = await response.json();
   if (!response.ok) return show("rejected", { error: created.error });
@@ -102,7 +98,7 @@ function show(state, status) {
   $("state").className = state;
   const rows = [];
   if (state === "verified") {
-    rows.push(["Nullifier", status.nullifier ?? "none (unlinkable)"]);
+    rows.push(["Nullifier", status.nullifier]);
     for (const [name, value] of Object.entries(status.bin)) if (value !== null) rows.push([name.replace("_", " "), String(value)]);
   }
   if (status.error) rows.push(["Error", status.error]);

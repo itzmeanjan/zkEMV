@@ -1,7 +1,7 @@
 use std::{net::SocketAddr, path::Path, path::PathBuf, time::Duration};
 
 use clap::Parser;
-use emv::{BinTable, CaTable, VerifyingKey};
+use emv::{BinTable, CaTable, VerifyingKey, VerifyingKeys};
 use zkcard_verifier::{Config, PublicUrl, router};
 
 /// Issues zkCard proof requests and verifies the phone's answers; a local demo.
@@ -21,7 +21,7 @@ struct Args {
     /// BIN table, the one the app ships: resources/data/bin-table.json.
     #[arg(long)]
     bin_table: PathBuf,
-    /// The app's verifying key (.pkv) of a scheme whose cards are accepted; repeat for each.
+    /// The app's verifying key (.pkv) of a circuit whose proofs are accepted; repeat for each.
     #[arg(long = "verifying-key", required = true)]
     verifying_keys: Vec<PathBuf>,
     /// Seconds a request can be answered.
@@ -47,12 +47,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .iter()
         .map(|path| Ok(VerifyingKey::from_bytes(&read(path)?)?))
         .collect::<Result<Vec<_>, Box<dyn std::error::Error>>>()?;
-    tracing::info!("issuing under origin {}; open {public_url}", public_url.origin());
+    tracing::info!("issuing under origin {}; open {public_url}", public_url.origin().as_ref());
     let app = router(Config {
         public_url,
         ca_table: CaTable::from_json(&read(&args.ca_keys)?)?,
         bin_table: BinTable::from_json(&read(&args.bin_table)?)?,
-        verifying_keys,
+        verifying_keys: VerifyingKeys::new(verifying_keys)?,
         ttl: Duration::from_secs(args.ttl),
     });
 

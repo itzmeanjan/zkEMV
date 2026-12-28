@@ -4,37 +4,51 @@
 #[path = "../../../emv/tests/common/mock.rs"]
 mod mock;
 
-use std::{collections::HashMap, sync::LazyLock, time::Duration};
+use std::{sync::LazyLock, time::Duration};
 
-use emv::{BinTable, Challenge, ProvingKey, Received, Scheme, VerifyingKey, prepare};
+use emv::{BinTable, Challenge, CompiledCircuit, Origin, ProvingKeys, Received, VerifyingKey, VerifyingKeys, YearMonth};
+use mock::{MockTap, TestCircuit};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
+use time::OffsetDateTime;
 use zkcard_verifier::{Config, router};
 
-/// The mock card's `8F`: the test CA key.
-const TEST_CA_INDEX: &str = "ee";
 const TTL: Duration = Duration::from_secs(60);
 
-static KEYS: LazyLock<HashMap<Scheme, (ProvingKey, VerifyingKey)>> = LazyLock::new(|| {
-    [Scheme::VisaFdda, Scheme::MastercardDda]
-        .map(|s| (s, prepare(&mock::compiled(s)).unwrap()))
-        .into()
+/// The phone's proving keys, and the bytes of the server's verifying keys.
+static KEYS: LazyLock<(ProvingKeys, Vec<Vec<u8>>)> = LazyLock::new(|| {
+    let (proving_keys, verifying_keys): (Vec<_>, Vec<_>) = TestCircuit::ALL
+        .map(|circuit| {
+            CompiledCircuit::from_nargo_json(&mock::compiled_circuit_json(circuit))
+                .unwrap()
+                .prepare()
+                .unwrap()
+        })
+        .into_iter()
+        .unzip();
+    let verifying_keys = verifying_keys.iter().map(|key| key.to_bytes().unwrap()).collect();
+    (ProvingKeys::new(proving_keys).unwrap(), verifying_keys)
 });
 
-static BINS: LazyLock<BinTable> = LazyLock::new(|| {
-    let path = format!("{}/fixtures/bin-table.json", mock::circuits());
-    BinTable::from_json(&std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))).unwrap()
-});
+fn bin_table() -> BinTable {
+    let path = format!("{}/fixtures/bin-table.json", mock::circuits_directory());
+    BinTable::from_json(&std::fs::read(&path).unwrap_or_else(|error| panic!("{path}: {error}"))).unwrap()
+}
+
+fn current_month() -> YearMonth {
+    let now = OffsetDateTime::now_utc();
+    YearMonth::new(now.year().try_into().unwrap(), now.month().into()).unwrap()
+}
 
 /// Starts a server on a free port; returns its base URL.
 async fn server(ttl: Duration) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let base = format!("http://localhost:{}", listener.local_addr().unwrap().port());
     let app = router(Config {
         public_url: base.parse().unwrap(),
         ca_table: mock::test_ca_table(),
-        bin_table: BINS.clone(),
-        verifying_keys: KEYS.values().map(|(_, vk)| vk.clone()).collect(),
+        bin_table: bin_table(),
+        verifying_keys: VerifyingKeys::new(KEYS.1.iter().map(|bytes| VerifyingKey::from_bytes(bytes).unwrap())).unwrap(),
         ttl,
     });
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -66,7 +80,7 @@ fn open(link: &str) -> (String, String) {
         });
     }
     let url = String::from_utf8(url).unwrap();
-    let origin = url.strip_prefix("http://").unwrap().split('/').next().unwrap().to_owned();
+    let origin = url.strip_prefix("http://").unwrap().split([':', '/']).next().unwrap().to_owned();
     (url, origin)
 }
 
@@ -74,62 +88,49 @@ async fn fetch(url: &str, origin: &str) -> Challenge<Received> {
     let response = reqwest::get(url).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let body: Value = response.json().await.unwrap();
-    Challenge::from_bytes(&const_hex::decode(body["challenge"].as_str().unwrap()).unwrap(), origin).unwrap()
+    let bytes = const_hex::decode(body["challenge"].as_str().unwrap()).unwrap();
+    Challenge::from_bytes(&bytes, Origin::try_from(origin).unwrap(), current_month()).unwrap()
 }
 
-fn prove(challenge: &Challenge<Received>, scheme: Scheme) -> Vec<u8> {
-    let (ca, card) = mock::tap(challenge, scheme);
-    KEYS[&scheme].0.prove(challenge, &ca, &card, Some(&BINS)).unwrap().to_bytes().unwrap()
+fn prove(challenge: &Challenge<Received>, circuit: TestCircuit) -> Vec<u8> {
+    let tap = MockTap::of_circuit(challenge, circuit);
+    let proof = KEYS.0.prove(challenge, &tap.ca_key, &tap.card().unwrap(), Some(&bin_table()));
+    proof.unwrap().to_bytes().unwrap()
 }
 
-async fn answer(url: &str, rid: &str, proof: Vec<u8>) -> (StatusCode, Value) {
-    let response = reqwest::Client::new()
-        .post(format!("{url}?rid={rid}&index={TEST_CA_INDEX}"))
-        .body(proof)
-        .send()
-        .await
-        .unwrap();
+async fn answer(url: &str, proof: Vec<u8>) -> (StatusCode, Value) {
+    let response = reqwest::Client::new().post(url).body(proof).send().await.unwrap();
     let status = response.status();
     (status, response.json().await.unwrap_or(Value::Null))
 }
 
-fn rid(scheme: Scheme) -> String {
-    const_hex::encode(scheme.rid())
-}
-
 /// The full flow: the link opens the request, the card answers, the page sees the outcome.
-async fn session(base: &str, request: Value, scheme: Scheme) -> Value {
+async fn session(base: &str, request: Value, circuit: TestCircuit) -> Value {
     let created = create(base, request).await;
     let (url, origin) = open(created["link"].as_str().unwrap());
     let challenge = fetch(&url, &origin).await;
-    assert_eq!(
-        answer(&url, &rid(scheme), prove(&challenge, scheme)).await,
-        (StatusCode::OK, json!({ "verified": true }))
-    );
+    assert_eq!(answer(&url, prove(&challenge, circuit)).await, (StatusCode::OK, json!({ "verified": true })));
     status(base, &created).await
 }
 
-fn icc_modulus(scheme: Scheme) -> Vec<u8> {
-    let path = format!("{}/fixtures/{}.json", mock::circuits(), mock::package(scheme));
-    mock::unhex(&mock::read_json(&path)["testIccKey"]["modulus"])
+fn icc_modulus(circuit: TestCircuit) -> Vec<u8> {
+    let path = format!("{}/fixtures/{}.json", mock::circuits_directory(), circuit.name());
+    mock::decode_hex(&mock::read_json(&path)["testIccKey"]["modulus"])
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn card_answers_and_the_page_sees_the_outcome() {
     let base = server(TTL).await;
-    for (scheme, country, brand) in [(Scheme::VisaFdda, 999, "VISA"), (Scheme::MastercardDda, 998, "MASTERCARD")] {
-        let created = create(&base, json!({ "scope": "verifier", "disclose": ["country", "brand"] })).await;
+    for (circuit, country, brand) in [(TestCircuit::VisaFdda, 999, "VISA"), (TestCircuit::MastercardDda, 998, "MASTERCARD")] {
+        let created = create(&base, json!({ "disclose": ["country", "brand"] })).await;
         let (url, origin) = open(created["link"].as_str().unwrap());
         assert_eq!(url, created["url"].as_str().unwrap());
         assert!(created["qr_svg"].as_str().unwrap().contains("<svg"));
         assert_eq!(status(&base, &created).await, json!({ "state": "pending" }));
 
         let challenge = fetch(&url, &origin).await;
-        let nullifier = const_hex::encode(challenge.nullifier_of(&icc_modulus(scheme)).unwrap().to_bytes());
-        assert_eq!(
-            answer(&url, &rid(scheme), prove(&challenge, scheme)).await,
-            (StatusCode::OK, json!({ "verified": true }))
-        );
+        let nullifier = const_hex::encode(challenge.nullifier_of(&icc_modulus(circuit)).unwrap().to_be_bytes());
+        assert_eq!(answer(&url, prove(&challenge, circuit)).await, (StatusCode::OK, json!({ "verified": true })));
         assert_eq!(
             status(&base, &created).await,
             json!({
@@ -140,41 +141,39 @@ async fn card_answers_and_the_page_sees_the_outcome() {
         );
 
         assert_eq!(reqwest::get(&url).await.unwrap().status(), StatusCode::GONE);
-        assert_eq!(answer(&url, &rid(scheme), prove(&challenge, scheme)).await.0, StatusCode::GONE);
+        assert_eq!(answer(&url, prove(&challenge, circuit)).await.0, StatusCode::GONE);
     }
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn nullifier_follows_the_scope() {
+async fn nullifier_follows_the_context() {
     let base = server(TTL).await;
-    let nullifier = async |scope: Value| session(&base, json!({ "scope": scope }), Scheme::VisaFdda).await["nullifier"].clone();
-    let verifier = nullifier(json!("verifier")).await;
-    assert!(verifier.is_string());
-    assert_eq!(nullifier(json!("verifier")).await, verifier);
+    let nullifier = async |request: Value| session(&base, request, TestCircuit::VisaFdda).await["nullifier"].clone();
+    let whole_origin = nullifier(json!({})).await;
+    assert!(whole_origin.is_string());
+    assert_eq!(nullifier(json!({ "context": null })).await, whole_origin);
 
-    let poll = nullifier(json!({ "event": "poll-2026-11" })).await;
+    let poll = nullifier(json!({ "context": "poll-2026-11" })).await;
     assert!(poll.is_string());
-    assert_ne!(poll, verifier);
-    assert_eq!(nullifier(json!({ "event": "poll-2026-11" })).await, poll);
-    assert_ne!(nullifier(json!({ "event": "poll-2026-12" })).await, poll);
-
-    assert_eq!(nullifier(json!("unlinkable")).await, Value::Null);
+    assert_ne!(poll, whole_origin);
+    assert_eq!(nullifier(json!({ "context": "poll-2026-11" })).await, poll);
+    assert_ne!(nullifier(json!({ "context": "poll-2026-12" })).await, poll);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn rejected_proof_uses_up_the_request() {
     let base = server(TTL).await;
-    let created = create(&base, json!({ "scope": "verifier" })).await;
+    let created = create(&base, json!({})).await;
     let (url, origin) = open(created["link"].as_str().unwrap());
     let challenge = fetch(&url, &origin).await;
 
-    let (status_code, reply) = answer(&url, &rid(Scheme::VisaFdda), b"not a proof".to_vec()).await;
+    let (status_code, reply) = answer(&url, b"not a proof".to_vec()).await;
     assert_eq!(status_code, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(reply["error"].is_string());
     assert_eq!(status(&base, &created).await["state"], "rejected");
 
-    let proof = prove(&challenge, Scheme::VisaFdda);
-    assert_eq!(answer(&url, &rid(Scheme::VisaFdda), proof).await.0, StatusCode::GONE);
+    let proof = prove(&challenge, TestCircuit::VisaFdda);
+    assert_eq!(answer(&url, proof).await.0, StatusCode::GONE);
     assert_eq!(reqwest::get(&url).await.unwrap().status(), StatusCode::GONE);
 }
 
@@ -182,30 +181,27 @@ async fn rejected_proof_uses_up_the_request() {
 #[tokio::test(flavor = "multi_thread")]
 async fn answer_under_another_origin_is_rejected() {
     let base = server(TTL).await;
-    let created = create(&base, json!({ "scope": "verifier" })).await;
+    let created = create(&base, json!({})).await;
     let (url, _) = open(created["link"].as_str().unwrap());
     let challenge = fetch(&url, "other.example").await;
-    let (status_code, reply) = answer(&url, &rid(Scheme::MastercardDda), prove(&challenge, Scheme::MastercardDda)).await;
+    let (status_code, reply) = answer(&url, prove(&challenge, TestCircuit::MastercardDda)).await;
     assert_eq!(status_code, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(status(&base, &created).await, json!({ "state": "rejected", "error": reply["error"] }));
 }
 
-/// A malformed query or an oversized body never reaches the challenge.
+/// An oversized body never reaches the challenge.
 #[tokio::test(flavor = "multi_thread")]
-async fn malformed_answers_leave_the_request_open() {
+async fn oversized_answer_leaves_the_request_open() {
     let base = server(TTL).await;
-    let created = create(&base, json!({ "scope": "verifier" })).await;
+    let created = create(&base, json!({})).await;
     let (url, origin) = open(created["link"].as_str().unwrap());
     let challenge = fetch(&url, &origin).await;
-    let proof = prove(&challenge, Scheme::VisaFdda);
+    let proof = prove(&challenge, TestCircuit::VisaFdda);
 
-    assert_eq!(answer(&url, "a0000000", proof.clone()).await.0, StatusCode::BAD_REQUEST);
-    let no_query = reqwest::Client::new().post(&url).body("proof").send().await.unwrap();
-    assert_eq!(no_query.status(), StatusCode::BAD_REQUEST);
-    assert_eq!(answer(&url, &rid(Scheme::VisaFdda), vec![0; 2 << 20]).await.0, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(answer(&url, vec![0; 2 << 20]).await.0, StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(status(&base, &created).await["state"], "pending");
 
-    assert_eq!(answer(&url, &rid(Scheme::VisaFdda), proof).await.0, StatusCode::OK);
+    assert_eq!(answer(&url, proof).await.0, StatusCode::OK);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -219,17 +215,14 @@ async fn unknown_and_expired_requests() {
         );
     }
 
-    let created = create(&base, json!({ "scope": "verifier" })).await;
+    let created = create(&base, json!({})).await;
     let (url, origin) = open(created["link"].as_str().unwrap());
     let challenge = fetch(&url, &origin).await;
     assert_eq!(created["id"].as_str().unwrap().len(), 64);
     tokio::time::sleep(Duration::from_millis(600)).await;
 
     assert_eq!(reqwest::get(&url).await.unwrap().status(), StatusCode::GONE);
-    assert_eq!(
-        answer(&url, &rid(Scheme::VisaFdda), prove(&challenge, Scheme::VisaFdda)).await.0,
-        StatusCode::GONE
-    );
+    assert_eq!(answer(&url, prove(&challenge, TestCircuit::VisaFdda)).await.0, StatusCode::GONE);
     assert_eq!(status(&base, &created).await, json!({ "state": "expired" }));
 }
 
@@ -240,8 +233,18 @@ async fn page_and_malformed_creations() {
     assert_eq!(page.status(), StatusCode::OK);
     assert!(page.text().await.unwrap().contains("<title>zkCard verifier</title>"));
 
-    for request in [json!({}), json!({ "scope": "everyone" }), json!({ "scope": "verifier", "disclose": ["pan"] })] {
+    for request in [json!({ "context": 1 }), json!({ "disclose": ["pan"] })] {
         let response = reqwest::Client::new().post(format!("{base}/requests")).json(&request).send().await.unwrap();
         assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "{request}");
+    }
+
+    for context in [String::new(), "x".repeat(256)] {
+        let response = reqwest::Client::new()
+            .post(format!("{base}/requests"))
+            .json(&json!({ "context": context }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 }
