@@ -4,3 +4,4 @@ mod recover;
 mod nullifier;
 mod bin_table;
 mod remainder;
+mod cda_dynamic_data;
