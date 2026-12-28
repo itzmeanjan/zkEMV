@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use emv::{BinRoot, CaKey, Challenge, Context, Error, Issued, Proof, RequestedAttributes, Result, Verified, VerifyingKey, YearMonth};
+use emv::{BinRoot, CaKey, Challenge, Context, Error, Issued, Origin, Proof, RequestedAttributes, Result, Verified, VerifyingKey, YearMonth};
 
 #[path = "common/session.rs"]
 mod session;
@@ -36,7 +36,7 @@ fn with_byte(challenge: &[u8], offset: usize, value: u8) -> Vec<u8> {
 }
 
 fn malformation(challenge: &[u8]) -> &'static str {
-    match Challenge::from_bytes(challenge, ORIGIN, today()) {
+    match Challenge::from_bytes(challenge, Origin::try_from(ORIGIN).unwrap(), today()) {
         Err(Error::MalformedChallenge(reason)) => reason,
         Err(other) => panic!("{challenge:02x?}: {other}"),
         Ok(_) => panic!("{challenge:02x?}: accepted"),
@@ -110,6 +110,18 @@ fn nullifier_derives_from_origin_and_context() {
 }
 
 #[test]
+fn every_form_of_the_origin_gives_one_nullifier() -> Result<()> {
+    let icc_modulus = [0x80; 128];
+    for (issued_form, received_form) in [("example.com", "Example.com"), ("bücher.example", "xn--bcher-kva.example")] {
+        let issued = Challenge::issue(Origin::try_from(issued_form)?, today())?;
+        let nullifier = issued.nullifier_of(&icc_modulus);
+        assert!(nullifier.is_some());
+        assert_eq!(receive_at(&issued, received_form).nullifier_of(&icc_modulus), nullifier, "{issued_form}");
+    }
+    Ok(())
+}
+
+#[test]
 fn nonces_are_fresh() {
     let nonces: HashSet<[u8; NONCE_BYTE_LEN]> = (0..16).map(|_| issue().nonce()).collect();
     assert_eq!(nonces.len(), 16);
@@ -142,7 +154,7 @@ fn malformed_challenges_are_rejected() {
 fn challenge_of_an_invalid_month_is_rejected() {
     let challenge = issue().to_bytes();
     for (offset, value) in [(MONTH_OFFSET, 0), (MONTH_OFFSET, 13), (YEAR_OFFSET, 100)] {
-        let error = Challenge::from_bytes(&with_byte(&challenge, offset, value), ORIGIN, today()).unwrap_err();
+        let error = Challenge::from_bytes(&with_byte(&challenge, offset, value), Origin::try_from(ORIGIN).unwrap(), today()).unwrap_err();
         assert!(matches!(error, Error::InvalidYearMonth { .. }), "byte {offset} is {value}: {error}");
     }
 }
@@ -151,7 +163,7 @@ fn challenge_of_an_invalid_month_is_rejected() {
 fn challenge_of_another_month_is_rejected() {
     for (year, month) in [(2026, 8), (2026, 10), (2025, 9), (2027, 9)] {
         let challenge = issue_in_month(YearMonth::new(year, month).unwrap()).to_bytes();
-        let error = Challenge::from_bytes(&challenge, ORIGIN, today()).unwrap_err();
+        let error = Challenge::from_bytes(&challenge, Origin::try_from(ORIGIN).unwrap(), today()).unwrap_err();
         assert!(matches!(error, Error::WrongMonth), "{year}-{month}: {error}");
     }
 }

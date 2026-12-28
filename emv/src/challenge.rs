@@ -1,7 +1,7 @@
 use std::{marker::PhantomData, num::NonZeroU8};
 
 use crate::{
-    BinRoot, Error, Nullifier, RequestedAttributes, Result,
+    BinRoot, Error, Nullifier, Origin, RequestedAttributes, Result,
     layout::{AMOUNT_AUTHORISED_BYTE_LEN, CURRENCY_CODE_BYTE_LEN, NONCE_BYTE_LEN},
     nullifier::{IccModulus, Scope},
 };
@@ -93,18 +93,18 @@ pub enum Received {}
 pub struct Challenge<State> {
     nonce: Nonce,
     current_month: YearMonth,
-    origin: String,
+    origin: Origin,
     context: Option<Context>,
     attribute_request: Option<AttributeRequest>,
     state: PhantomData<State>,
 }
 
 impl Challenge<Issued> {
-    pub fn issue(origin: &str, current_month: YearMonth) -> Result<Self> {
+    pub fn issue(origin: Origin, current_month: YearMonth) -> Result<Self> {
         Ok(Self {
             nonce: Nonce::random()?,
             current_month,
-            origin: origin.to_owned(),
+            origin,
             context: None,
             attribute_request: None,
             state: PhantomData,
@@ -150,7 +150,7 @@ impl Challenge<Issued> {
 }
 
 impl Challenge<Received> {
-    pub fn from_bytes(bytes: &[u8], authenticated_origin: &str, current_month: YearMonth) -> Result<Self> {
+    pub fn from_bytes(bytes: &[u8], authenticated_origin: Origin, current_month: YearMonth) -> Result<Self> {
         let mut reader = ChallengeReader { unread: bytes };
 
         let nonce = Nonce(reader.read_array()?);
@@ -180,7 +180,7 @@ impl Challenge<Received> {
         Ok(Self {
             nonce,
             current_month,
-            origin: authenticated_origin.to_owned(),
+            origin: authenticated_origin,
             context,
             attribute_request,
             state: PhantomData,

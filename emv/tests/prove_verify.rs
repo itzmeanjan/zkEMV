@@ -2,7 +2,7 @@ use std::sync::OnceLock;
 
 use emv::{
     BinTable, BrandCode, CaKey, CaTable, Card, CardType, Challenge, CompiledCircuit, Context, CountryCode, DataObject, DisclosedAttributes, Error, Issued,
-    Nullifier, Proof, ProvingKey, ProvingKeys, Received, RequestedAttributes, Result, Verified, VerifyingKey, VerifyingKeys, YearMonth,
+    Nullifier, Origin, Proof, ProvingKey, ProvingKeys, Received, RequestedAttributes, Result, Verified, VerifyingKey, VerifyingKeys, YearMonth,
 };
 use provekit_common::{FieldElement, NoirProof, file};
 use serde_json::json;
@@ -293,7 +293,7 @@ fn altered_challenge_is_rejected() {
         let issued = issue();
         let mut bytes = issued.to_bytes();
         bytes[altered_offset] ^= 1;
-        let altered = Challenge::from_bytes(&bytes, ORIGIN, prover_month).unwrap();
+        let altered = Challenge::from_bytes(&bytes, Origin::try_from(ORIGIN).unwrap(), prover_month).unwrap();
         let proof = prove(&altered, circuit).unwrap();
         let error = verify(issued, circuit, &proof).unwrap_err();
         assert!(matches!(error, Error::PublicInputsMismatch), "{circuit:?} byte {altered_offset}: {error}");
@@ -755,7 +755,7 @@ fn altered_disclosure_is_rejected() {
     let mut bytes = issued.to_bytes();
     let attributes_offset = bytes.len() - BIN_ROOT_BYTE_LEN - ATTRIBUTES_BYTE_LEN;
     bytes[attributes_offset] = COUNTRY_ATTRIBUTE_BIT;
-    let altered = Challenge::from_bytes(&bytes, ORIGIN, today()).unwrap();
+    let altered = Challenge::from_bytes(&bytes, Origin::try_from(ORIGIN).unwrap(), today()).unwrap();
     assert_eq!(altered.requested_attributes(), Some(RequestedAttributes::COUNTRY));
 
     let proof = prove(&altered, TestCircuit::VisaFdda).unwrap();

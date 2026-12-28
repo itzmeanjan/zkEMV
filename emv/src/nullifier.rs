@@ -1,7 +1,7 @@
 use ark_bn254::Fr;
 
 use crate::{
-    Context,
+    Context, Origin,
     field::{DomainSeparator, HashInput, LANE_BYTE_LEN, ToBeByteArray},
     layout::FIELD_BYTE_LEN,
 };
@@ -50,8 +50,8 @@ impl<'a> IccModulus<'a> {
 pub(crate) struct Scope(Fr);
 
 impl Scope {
-    pub(crate) fn new(origin: &str, context: Option<&Context>) -> Self {
-        let mut input = HashInput::new(DomainSeparator::SCOPE).with_length_prefixed_lanes(origin.as_bytes());
+    pub(crate) fn new(origin: &Origin, context: Option<&Context>) -> Self {
+        let mut input = HashInput::new(DomainSeparator::SCOPE).with_length_prefixed_lanes(origin.as_ref().as_bytes());
         if let Some(context) = context {
             input = input.with_length_prefixed_lanes(context.as_ref().as_bytes());
         }
@@ -68,7 +68,7 @@ mod tests {
     use ark_bn254::Fr;
 
     use super::{IccModulus, Nullifier, Scope};
-    use crate::Context;
+    use crate::{Context, Origin};
 
     #[test]
     fn nullifier_known_answer() {
@@ -88,9 +88,13 @@ mod tests {
 
     #[test]
     fn scope_separates_the_origin_from_the_context() {
-        let context = Context::try_from("b").ok();
-        let origin_and_context = Scope::new("a", context.as_ref()).to_field();
-        assert_ne!(origin_and_context, Scope::new("ab", None).to_field());
-        assert_ne!(origin_and_context, Scope::new("a", None).to_field());
+        let scope_of = |host_name, context: Option<&Context>| Origin::try_from(host_name).ok().map(|origin| Scope::new(&origin, context).to_field());
+        let context = Context::try_from("m").ok();
+        assert!(context.is_some());
+
+        let origin_and_context = scope_of("example.co", context.as_ref());
+        assert!(origin_and_context.is_some());
+        assert_ne!(origin_and_context, scope_of("example.com", None));
+        assert_ne!(origin_and_context, scope_of("example.co", None));
     }
 }

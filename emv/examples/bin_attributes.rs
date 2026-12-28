@@ -1,7 +1,7 @@
 mod common;
 
 use common::{ORIGIN, TestCircuit, bin_table, current_month, prepare};
-use emv::{CardType, Challenge, RequestedAttributes};
+use emv::{CardType, Challenge, Origin, RequestedAttributes};
 
 fn main() -> emv::Result<()> {
     let root = bin_table()?.root();
@@ -9,7 +9,8 @@ fn main() -> emv::Result<()> {
 
     let (phone, verifier) = prepare()?;
     for circuit in TestCircuit::ALL {
-        let challenge = Challenge::issue(ORIGIN, current_month()?)?.request_attributes(root, RequestedAttributes::CARD_TYPE | RequestedAttributes::COMMERCIAL);
+        let challenge = Challenge::issue(Origin::try_from(ORIGIN)?, current_month()?)?
+            .request_attributes(root, RequestedAttributes::CARD_TYPE | RequestedAttributes::COMMERCIAL);
 
         let response = phone.respond(circuit, &challenge.to_bytes(), ORIGIN)?;
         let disclosed = verifier.check(challenge, &response)?.disclosed_attributes;
