@@ -42,6 +42,13 @@ The scope sets what a verifier can recognise:
 Both sides derive the scope from the verifier's origin and the optional context, and the prover uses the origin that it authenticated over TLS.
 Thus a verifier cannot ask for the scope of another verifier, and a proof for one verifier fails at another verifier.
 
+The origin is the DNS host name for which the TLS certificate of the verifier is valid, such as `example.com`, without a scheme or a port.
+The `emv` crate converts it to lower case, normalizes it, and encodes non-ASCII characters in Punycode[^idna][^punycode], as UTS #46[^uts46] specifies.
+Thus `Bücher.example` and `xn--bcher-kva.example` give one scope.
+The crate rejects any other text, such as a URL, an IP address, or a name with a port or a trailing dot.
+Different host names give different scopes, so a verifier with more than one name must issue all its challenges under one fixed name.
+The verifier must not take that name from the request, such as from the HTTP `Host` header, because a user could then get a new nullifier from the same card.
+
 A verifier can also ask for attributes based on card's BIN, from a BIN table it trusts, committed to by the root of a Poseidon2 Binary Merkle tree[^merkle-tree] of depth 24, one leaf per range.
 The circuit reads the first 12 PAN digits from the ICC PK Certificate, which the issuer signs, and checks that they fall in a range of that table.
 Ranges bound those 12 digits, so a range can stand for a 6- or 8-digit BIN or for a narrower part of one.
@@ -302,6 +309,9 @@ Unless you explicitly state otherwise, any contribution intentionally submitted 
 [^poseidon2]: Grassi, Khovratovich, Schofnegger. Poseidon2: A Faster Version of the Poseidon Hash Function. <https://eprint.iacr.org/2023/323>
 [^emv-bertlv]: emv-bertlv, `ca-public-keys.txt`. binaryfoo. <https://github.com/binaryfoo/emv-bertlv/blob/master/src/main/resources/ca-public-keys.txt>
 [^eftlab-ca-keys]: List of CA public keys. EFTlab. <https://www.eftlab.co.uk/knowledge-base/list-of-ca-public-keys>
+[^idna]: RFC 5890: Internationalized Domain Names for Applications (IDNA): Definitions and Document Framework. <https://www.rfc-editor.org/info/rfc5890>
+[^punycode]: RFC 3492: Punycode. <https://www.rfc-editor.org/info/rfc3492>
+[^uts46]: UTS #46: Unicode IDNA Compatibility Processing. <https://www.unicode.org/reports/tr46/>
 [^merkle-tree]: Merkle tree. Wikipedia. <https://en.wikipedia.org/wiki/Merkle_tree>
 [^iso3166-1]: ISO 3166-1 numeric. Wikipedia. <https://en.wikipedia.org/wiki/ISO_3166-1_numeric>
 [^binlist-data]: binlist-data. Techbuddie Solutions. <https://github.com/Techbuddie-Solutions/binlist-data>
