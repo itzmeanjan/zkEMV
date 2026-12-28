@@ -2,7 +2,7 @@
 
 CIRCUITS_DIR := circuits
 EMV_DIR      := emv
-CIRCUITS     := visa_fdda mastercard_dda
+CIRCUITS     := visa_fdda mastercard_dda mastercard_cda
 ANDROID_DIR  ?= /data/local/tmp/zkemv
 ANDROID_OUT  := $(EMV_DIR)/target/android
 
