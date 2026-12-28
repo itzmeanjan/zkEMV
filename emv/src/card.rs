@@ -88,6 +88,7 @@ impl Card {
             },
             signed_dynamic_app_data,
             oda_data: match oda_method {
+                OdaMethod::Cda => OdaData::Cda,
                 OdaMethod::Dda => OdaData::Dda,
                 OdaMethod::Fdda => OdaData::Fdda {
                     card_auth_related_data: CardAuthRelatedData::new(objects.required(DataObject::CardAuthenticationRelatedData)?)?,
@@ -115,6 +116,7 @@ impl Card {
 }
 
 pub(crate) enum OdaData {
+    Cda,
     Dda,
     Fdda { card_auth_related_data: CardAuthRelatedData },
 }

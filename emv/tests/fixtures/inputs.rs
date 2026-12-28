@@ -93,6 +93,7 @@ pub(crate) struct Inputs {
     parameters: [(&'static str, NoirStruct); 4],
     icc_modulus: ByteArrayGlobal,
     fdda_length_bounds: Vec<ByteArrayGlobal>,
+    dda_signature_of_cda_card: Option<ByteArrayGlobal>,
 }
 
 impl Inputs {
@@ -127,6 +128,10 @@ impl Inputs {
                     })
                 })
                 .collect(),
+            dda_signature_of_cda_card: tap.dda_signature_of_cda_card().map(|signature| ByteArrayGlobal {
+                name: "DDA_SIGNED_DYNAMIC_APP_DATA".to_owned(),
+                bytes: signature.to_vec(),
+            }),
         }
     }
 
@@ -148,7 +153,12 @@ impl Inputs {
         let sections: Vec<String> = [imports, self.icc_modulus.to_noir()]
             .into_iter()
             .chain(parameters)
-            .chain(self.fdda_length_bounds.iter().map(ByteArrayGlobal::to_noir))
+            .chain(
+                self.fdda_length_bounds
+                    .iter()
+                    .chain(&self.dda_signature_of_cda_card)
+                    .map(ByteArrayGlobal::to_noir),
+            )
             .collect();
         sections.join("\n\n") + "\n"
     }
@@ -183,7 +193,7 @@ fn card(profile: &CardProfile, tap: &SyntheticTap) -> NoirStruct {
     ];
     match profile.oda_method {
         OdaMethod::Fdda => fields.push(("card_auth_related_data", NoirValue::BoundedBytes(tap.value_or_empty("9F69")))),
-        OdaMethod::Dda => {}
+        OdaMethod::Cda | OdaMethod::Dda => {}
     }
     NoirStruct {
         type_name: CARD_TYPE_NAME,

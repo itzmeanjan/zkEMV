@@ -113,7 +113,7 @@ impl MockTap {
                 &value_by_tag[DataObject::CardAuthenticationRelatedData.tag()],
             ]
             .concat(),
-            OdaMethod::Dda => challenge.nonce().to_vec(),
+            OdaMethod::Cda | OdaMethod::Dda => challenge.nonce().to_vec(),
         };
         let signed_dynamic_app_data = value_by_tag.get_mut(DataObject::SignedDynamicApplicationData.tag()).unwrap();
         *signed_dynamic_app_data = resign(&tap_json["testIccKey"], signed_dynamic_app_data, &terminal_data);
