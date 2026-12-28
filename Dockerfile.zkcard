@@ -42,14 +42,14 @@ FROM scratch AS native
 COPY --from=native-build /libzkemv.so /
 
 FROM sdk AS flutter
-ADD --checksum=sha256:2132e990f236f8d22e7c6314b29a191a95b10d7cbcfec9b4e2e303d996652cbb https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.47.5-stable.tar.xz /tmp/flutter.tar.xz
+ADD --checksum=sha256:2e33e549e2dc61593bad95296ca55da2bae072c2d84e9c010d80a982037364ce https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.50.3-stable.tar.xz /tmp/flutter.tar.xz
 RUN apt-get update && apt-get install -y --no-install-recommends git xz-utils \
     && tar -xJf /tmp/flutter.tar.xz -C /opt && rm /tmp/flutter.tar.xz \
     && git config --global --add safe.directory /opt/flutter
 ENV PATH=/opt/flutter/bin:$PATH
 RUN dart --disable-analytics && flutter --disable-analytics \
     && flutter config --android-sdk $ANDROID_HOME && flutter precache --android
-ADD --checksum=sha256:b266d5ff6b90eada6dc3b20cb090e3731302e553a27c5d3e4df1f0d76beaff06 https://services.gradle.org/distributions/gradle-9.3.1-bin.zip /opt/gradle-9.3.1-bin.zip
+ADD --checksum=sha256:553c78f50dafcd54d65b9a444649057857469edf836431389695608536d6b746 https://services.gradle.org/distributions/gradle-9.5.0-bin.zip /opt/gradle-9.5.0-bin.zip
 
 FROM flutter AS apk-build
 ENV GRADLE_OPTS=-Dorg.gradle.daemon=false
@@ -59,9 +59,9 @@ RUN flutter pub get --enforce-lockfile
 COPY integrations/zkcard/lib lib
 COPY integrations/zkcard/assets assets
 COPY integrations/zkcard/android android
-RUN grep -Fqx 'distributionUrl=https\://services.gradle.org/distributions/gradle-9.3.1-bin.zip' android/gradle/wrapper/gradle-wrapper.properties \
-    || { echo "The app's Gradle wrapper no longer matches /opt/gradle-9.3.1-bin.zip: update Dockerfile.zkcard"; exit 1; } \
-    && sed -i 's|^distributionUrl=.*|distributionUrl=file\\:///opt/gradle-9.3.1-bin.zip|' android/gradle/wrapper/gradle-wrapper.properties
+RUN grep -Fqx 'distributionUrl=https\://services.gradle.org/distributions/gradle-9.5.0-bin.zip' android/gradle/wrapper/gradle-wrapper.properties \
+    || { echo "The app's Gradle wrapper no longer matches /opt/gradle-9.5.0-bin.zip: update Dockerfile.zkcard"; exit 1; } \
+    && sed -i 's|^distributionUrl=.*|distributionUrl=file\\:///opt/gradle-9.5.0-bin.zip|' android/gradle/wrapper/gradle-wrapper.properties
 COPY --from=native /libzkemv.so android/app/src/main/jniLibs/arm64-v8a/
 ARG BUILD_MODE=release
 RUN --mount=type=secret,id=zkcard_keystore,required=true \
