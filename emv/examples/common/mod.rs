@@ -33,7 +33,7 @@ pub(crate) fn prepare(scheme: Scheme) -> emv::Result<(Phone, Verifier)> {
 
 impl Phone {
     pub(crate) fn respond(&self, challenge: &[u8], authenticated_origin: &str) -> emv::Result<Response> {
-        let challenge = Challenge::from_bytes(challenge, authenticated_origin)?;
+        let challenge = Challenge::from_bytes(challenge, authenticated_origin, current_month()?)?;
         let tap = MockTap::of_scheme(&challenge, self.proving_key.scheme());
         let proof = self.proving_key.prove(&challenge, &tap.ca_key, &tap.card()?, Some(&bin_table()?))?;
         Ok(Response { proof: proof.to_bytes()? })

@@ -150,12 +150,15 @@ impl Challenge<Issued> {
 }
 
 impl Challenge<Received> {
-    pub fn from_bytes(bytes: &[u8], authenticated_origin: &str) -> Result<Self> {
+    pub fn from_bytes(bytes: &[u8], authenticated_origin: &str, current_month: YearMonth) -> Result<Self> {
         let mut reader = ChallengeReader { unread: bytes };
 
         let nonce = Nonce(reader.read_array()?);
         let [two_digit_year, month] = reader.read_array()?;
-        let current_month = YearMonth::new(FIRST_YEAR.saturating_add(two_digit_year.into()), month)?;
+        let challenge_month = YearMonth::new(FIRST_YEAR.saturating_add(two_digit_year.into()), month)?;
+        if challenge_month != current_month {
+            return Err(Error::WrongMonth);
+        }
 
         let context = match reader.read_array()? {
             [NO_CONTEXT] => None,

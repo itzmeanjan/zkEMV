@@ -13,6 +13,9 @@ pub enum Error {
     #[error("malformed challenge: {0}")]
     MalformedChallenge(&'static str),
 
+    #[error("the challenge's month is not the prover's current month")]
+    WrongMonth,
+
     #[error("a context must be 1 to 255 bytes")]
     InvalidContextLength,
 
