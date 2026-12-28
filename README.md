@@ -65,26 +65,35 @@ When none is asked for, the BIN table is not checked against.
 `resources/data/bin-table.json` is such a table, built from a community-maintained BIN list[^binlist-data]; not authoritative.
 The verifier picks the table it trusts with pinned root; the prover needs that exact table to get a Merkle path to its BIN range.
 
-The circuits are built from two Noir libraries in `circuits/`:
+The circuits are built from three Noir libraries in `circuits/`:
 
 - `emv` recovers the ICC public key from the CA key, as EMV Book 2[^emv-book2] sections 6.2 to 6.4 specify.
 - `dda` verifies the dynamic signature, Book 2 section 6.5.2, over the nonce and the terminal data that follows it.
+- `cda` verifies the dynamic signature that the card returns with an application cryptogram, Book 2 section 6.6.2, over the nonce.
 
-`dda` is generic over the issuer and ICC key widths.
-Each circuit sets these widths and a bound on the static data, then calls `dda`.
+`dda` and `cda` are generic over the issuer and ICC key widths.
+Each circuit sets these widths and a bound on the static data, then calls `dda` or `cda`.
 The widths also set the lengths of the key remainders `92` and `9F48`, which Book 2 limits to 36 and 42 bytes.
 
-Each circuit also gives the signed data formats and the terminal data after the nonce.
+Each circuit that calls `dda` also gives the signed data formats and the terminal data after the nonce.
 Visa fDDA signs the terminal data of Book C-3 table C-1[^9f69] in place of a DDOL, so `visa_fdda` builds that data, with the amount and the currency fixed to zero.
+
+In CDA, the signed data also holds the application cryptogram and a hash of the transaction data.
+`cda` checks that the signed data is long enough for them, so it rejects a DDA signature.
+It does not check the cryptogram information data or the hash of the transaction data, so it does not check the transaction amount.
 
 | Circuit | Path | Library | Scheme | Key widths in bits (CA / issuer / ICC) | Dynamic signature covers |
 | --- | --- | --- | --- | --- | --- |
 | `visa_fdda` | `circuits/visa/fdda` | `dda` | Visa fDDA | 1984 / 1408 / 1024 | `9F37 ‖ 9F02 ‖ 5F2A ‖ 9F69`[^9f69], where `9F02` and `5F2A` are zero |
 | `mastercard_dda` | `circuits/mastercard/dda` | `dda` | Mastercard DDA | 1984 / 1920 / 1152 | `9F37` |
+| `mastercard_cda` | `circuits/mastercard/cda` | `cda` | Mastercard CDA | 1984 / 1920 / 1152 | `9F37` |
+
+`mastercard_cda` is tested only with synthetic data.
+Its key widths are provisional until a tap of a real card confirms them.
 
 The `emv` crate describes a circuit by its ODA method and its key widths, not by the card network.
 Cards of one network can need different circuits.
-A new circuit for DDA or fDDA with other issuer or ICC key widths needs no change in the crate.
+A new circuit for DDA, fDDA or CDA with other issuer or ICC key widths needs no change in the crate.
 
 - The prover holds a set of proving keys, and selects one by the ODA method and the key lengths of the card.
 - The prover sends the circuit identifier with the proof: the Poseidon2 hash of the verifying key of the circuit.
@@ -124,8 +133,8 @@ make fixtures
 make examples
 ```
 
-Runs one example per scope on `visa_fdda` circuit, and one disclosing BIN table attributes on both circuits, with a mock card: a synthetic tap re-signed for each challenge under a test CA.
-In each example, the prover and the verifier hold the keys of both circuits.
+Runs one example per scope on `visa_fdda` circuit, and one disclosing BIN table attributes on every circuit, with a mock card: a synthetic tap re-signed for each challenge under a test CA.
+In each example, the prover and the verifier hold the keys of every circuit.
 
 ## Benchmarks
 
@@ -195,6 +204,7 @@ In short, it reduces both parties' exposure to data breaches.
 No.
 zkEMV is an offline protocol built on top of EMV's offline data authentication: it does not need to talk to the card issuer or the payment network.
 On Visa cards, which implement ODA as fast dynamic data authentication (fDDA), each tap also produces a payment cryptogram (ARQC) for an amount of zero in currency code `000`, and increments the on-chip transaction counter by one.
+A CDA card also produces a payment cryptogram and increments its transaction counter on each tap.
 The zkEMV mobile application running on the user's device discards that ARQC, so no charge occurs.
 But this exposes the card to cloning attacks[^pre-play] if the app or the device itself is malicious.
 
