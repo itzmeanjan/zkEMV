@@ -22,6 +22,7 @@ mod circuit;
 mod disclosure;
 mod error;
 mod field;
+mod key_set;
 mod keys;
 mod layout;
 mod nullifier;
@@ -35,5 +36,6 @@ pub use challenge::{Challenge, Context, FDDA_AMOUNT_AUTHORISED, FDDA_CURRENCY_CO
 pub use circuit::{CircuitId, CircuitParameters, OdaMethod};
 pub use disclosure::{DisclosedAttributes, RequestedAttributes};
 pub use error::{Error, Result};
+pub use key_set::{ProvingKeys, VerifyingKeys};
 pub use keys::{CompiledCircuit, Proof, ProvingKey, Verified, VerifyingKey};
 pub use nullifier::Nullifier;

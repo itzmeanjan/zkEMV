@@ -2,7 +2,7 @@ use std::sync::OnceLock;
 
 use emv::{
     BinTable, BrandCode, CaKey, CaTable, Card, CardType, Challenge, CompiledCircuit, Context, CountryCode, DataObject, DisclosedAttributes, Error, Issued,
-    Nullifier, Proof, ProvingKey, Received, RequestedAttributes, Result, Verified, VerifyingKey, YearMonth,
+    Nullifier, Proof, ProvingKey, ProvingKeys, Received, RequestedAttributes, Result, Verified, VerifyingKey, VerifyingKeys, YearMonth,
 };
 use provekit_common::{FieldElement, NoirProof, file};
 use serde_json::json;
@@ -82,6 +82,14 @@ impl CircuitKeys {
             deserialized
         })
     }
+}
+
+fn proving_key_copy(circuit: TestCircuit) -> ProvingKey {
+    ProvingKey::from_bytes(&CircuitKeys::of(circuit).proving_key.to_bytes().unwrap()).unwrap()
+}
+
+fn verifying_key_copy(circuit: TestCircuit) -> VerifyingKey {
+    VerifyingKey::from_bytes(&CircuitKeys::of(circuit).verifying_key.to_bytes().unwrap()).unwrap()
 }
 
 fn stale_proof(circuit: TestCircuit) -> &'static Proof {
@@ -374,13 +382,76 @@ fn proof_of_another_circuit_is_rejected() {
 }
 
 #[test]
-fn proof_with_the_id_of_another_circuit_is_rejected() {
+fn key_sets_select_the_circuit_of_the_card_and_of_the_proof() {
+    let proving_keys = ProvingKeys::new(TestCircuit::ALL.map(proving_key_copy)).unwrap();
+    let verifying_keys = VerifyingKeys::new(TestCircuit::ALL.map(verifying_key_copy)).unwrap();
+    for circuit in TestCircuit::ALL {
+        let issued = issue();
+        let received = receive(&issued);
+        let ca_key = test_ca_key(circuit);
+        let proof = proving_keys.prove(&received, &ca_key, &test_card(&received, circuit), None).unwrap();
+        assert_eq!(proof.circuit_id(), CircuitKeys::of(circuit).verifying_key.circuit_id());
+        verifying_keys.verify(issued, &ca_key, &proof).unwrap();
+    }
+}
+
+#[test]
+fn proving_keys_refuse_a_card_that_no_key_supports() {
+    let proving_keys = ProvingKeys::new([proving_key_copy(TestCircuit::VisaFdda)]).unwrap();
+    let challenge = receive(&issue());
+    let mastercard_card = test_card(&challenge, TestCircuit::MastercardDda);
+    let error = proving_keys
+        .prove(&challenge, &test_ca_key(TestCircuit::MastercardDda), &mastercard_card, None)
+        .unwrap_err();
+    assert!(
+        matches!(error, Error::UnsupportedCard(needed) if needed == mastercard_card.circuit_parameters()),
+        "{error}"
+    );
+}
+
+#[test]
+fn verifying_keys_reject_an_unknown_circuit_id() {
+    let verifying_keys = VerifyingKeys::new([verifying_key_copy(TestCircuit::VisaFdda)]).unwrap();
+    let ca_key = test_ca_key(TestCircuit::VisaFdda);
+    let issued = issue();
+    let unknown_id_proof = with_circuit_id(&prove(&receive(&issued), TestCircuit::VisaFdda).unwrap(), [0xFF; CIRCUIT_ID_BYTE_LEN]);
+    for (challenge, proof) in [(issued, &unknown_id_proof), (issue(), stale_proof(TestCircuit::MastercardDda))] {
+        let error = verifying_keys.verify(challenge, &ca_key, proof).unwrap_err();
+        assert!(
+            matches!(error, Error::UnacceptedCircuit(circuit_id) if circuit_id == proof.circuit_id()),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn verifying_keys_reject_a_proof_with_the_id_of_another_accepted_circuit() {
+    let verifying_keys = VerifyingKeys::new(TestCircuit::ALL.map(verifying_key_copy)).unwrap();
     let mastercard_circuit_id = CircuitKeys::of(TestCircuit::MastercardDda).verifying_key.circuit_id();
     let issued = issue();
     let visa_proof = prove(&receive(&issued), TestCircuit::VisaFdda).unwrap();
     let relabelled_proof = with_circuit_id(&visa_proof, mastercard_circuit_id.to_be_bytes());
-    let error = verify(issued, TestCircuit::MastercardDda, &relabelled_proof).unwrap_err();
+    let error = verifying_keys
+        .verify(issued, &test_ca_key(TestCircuit::VisaFdda), &relabelled_proof)
+        .unwrap_err();
     assert!(matches!(error, Error::InvalidProof(_)), "{error}");
+}
+
+#[test]
+fn key_sets_refuse_a_second_key_for_one_circuit() {
+    let circuit = TestCircuit::VisaFdda;
+    let CircuitKeys { proving_key, verifying_key } = CircuitKeys::of(circuit);
+
+    let error = ProvingKeys::new([circuit, circuit].map(proving_key_copy)).err().unwrap();
+    assert!(
+        matches!(error, Error::DuplicateProvingKey(parameters) if parameters == proving_key.circuit_parameters()),
+        "{error}"
+    );
+    let error = VerifyingKeys::new([circuit, circuit].map(verifying_key_copy)).err().unwrap();
+    assert!(
+        matches!(error, Error::DuplicateVerifyingKey(circuit_id) if circuit_id == verifying_key.circuit_id()),
+        "{error}"
+    );
 }
 
 #[test]

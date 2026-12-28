@@ -7,6 +7,12 @@ pub enum Error {
     #[error("no available proving key supports the card, which needs {0:?}")]
     UnsupportedCard(CircuitParameters),
 
+    #[error("two proving keys support the same cards, which need {0:?}")]
+    DuplicateProvingKey(CircuitParameters),
+
+    #[error("two verifying keys are of the circuit {0}")]
+    DuplicateVerifyingKey(CircuitId),
+
     #[error("{year}-{month:02} is not a month of the years 2000 to 2099")]
     InvalidYearMonth { year: u16, month: u8 },
 
