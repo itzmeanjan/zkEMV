@@ -1,13 +1,15 @@
 #[path = "../../tests/common/mock.rs"]
 mod mock;
 
-use emv::{BinTable, CaTable, Challenge, CompiledCircuit, Issued, Proof, ProvingKey, Scheme, Verified, VerifyingKey, YearMonth};
+use emv::{BinTable, CaTable, Challenge, CompiledCircuit, Issued, Proof, ProvingKey, Verified, VerifyingKey, YearMonth};
 use mock::MockTap;
+pub(crate) use mock::TestCircuit;
 use time::OffsetDateTime;
 
 pub(crate) const ORIGIN: &str = "verifier.example";
 
 pub(crate) struct Phone {
+    circuit: TestCircuit,
     proving_key: ProvingKey,
 }
 
@@ -20,10 +22,10 @@ pub(crate) struct Response {
     proof: Vec<u8>,
 }
 
-pub(crate) fn prepare(scheme: Scheme) -> emv::Result<(Phone, Verifier)> {
-    let (proving_key, verifying_key) = CompiledCircuit::from_nargo_json(&mock::compiled_circuit_json(scheme))?.prepare()?;
+pub(crate) fn prepare(circuit: TestCircuit) -> emv::Result<(Phone, Verifier)> {
+    let (proving_key, verifying_key) = CompiledCircuit::from_nargo_json(&mock::compiled_circuit_json(circuit))?.prepare()?;
     Ok((
-        Phone { proving_key },
+        Phone { circuit, proving_key },
         Verifier {
             verifying_key,
             trusted_ca_keys: mock::test_ca_table(),
@@ -34,7 +36,7 @@ pub(crate) fn prepare(scheme: Scheme) -> emv::Result<(Phone, Verifier)> {
 impl Phone {
     pub(crate) fn respond(&self, challenge: &[u8], authenticated_origin: &str) -> emv::Result<Response> {
         let challenge = Challenge::from_bytes(challenge, authenticated_origin, current_month()?)?;
-        let tap = MockTap::of_scheme(&challenge, self.proving_key.scheme());
+        let tap = MockTap::of_circuit(&challenge, self.circuit);
         let proof = self.proving_key.prove(&challenge, &tap.ca_key, &tap.card()?, Some(&bin_table()?))?;
         Ok(Response { proof: proof.to_bytes()? })
     }

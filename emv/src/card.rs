@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::{Error, Result, Scheme, layout::RSA_EXPONENT, scheme::CA_PUBKEY_BYTE_LEN};
+use crate::{CircuitParameters, Error, OdaMethod, Result, layout::RSA_EXPONENT};
 
 const FDDA_VERSION: u8 = 0x01;
 const CARD_AUTH_RELATED_DATA_MIN_BYTE_LEN: usize = 5;
@@ -61,31 +61,44 @@ impl fmt::Display for DataObject {
 }
 
 pub struct Card {
+    circuit_parameters: CircuitParameters,
     certificates: Certificates,
     signed_dynamic_app_data: Vec<u8>,
-    scheme_data: SchemeData,
+    oda_data: OdaData,
 }
 
 impl Card {
-    pub fn new(scheme: Scheme, signed_record_template_values: &[Vec<u8>], read_object: impl FnMut(DataObject) -> Option<Vec<u8>>) -> Result<Self> {
+    pub fn new(oda_method: OdaMethod, signed_record_template_values: &[Vec<u8>], read_object: impl FnMut(DataObject) -> Option<Vec<u8>>) -> Result<Self> {
         let mut objects = ObjectReader { read_object };
+        let issuer_pubkey_cert = objects.required(DataObject::IssuerPublicKeyCertificate)?;
+        let icc_pubkey_cert = objects.required(DataObject::IccPublicKeyCertificate)?;
+        let signed_dynamic_app_data = objects.required(DataObject::SignedDynamicApplicationData)?;
+        let circuit_parameters = CircuitParameters::from_card_signatures(oda_method, &issuer_pubkey_cert, &icc_pubkey_cert, &signed_dynamic_app_data);
+
+        objects.expect_supported_exponent(DataObject::IssuerPublicKeyExponent)?;
+        objects.expect_supported_exponent(DataObject::IccPublicKeyExponent)?;
         Ok(Self {
-            certificates: Certificates::read(scheme, signed_record_template_values, &mut objects)?,
-            signed_dynamic_app_data: objects.exactly(DataObject::SignedDynamicApplicationData, scheme.icc_pubkey_byte_len())?,
-            scheme_data: match scheme {
-                Scheme::VisaFdda => SchemeData::VisaFdda {
+            circuit_parameters,
+            certificates: Certificates {
+                issuer_pubkey_cert,
+                issuer_pubkey_remainder: objects.exactly(DataObject::IssuerPublicKeyRemainder, circuit_parameters.issuer_pubkey_remainder_byte_len())?,
+                icc_pubkey_cert,
+                icc_pubkey_remainder: objects.exactly(DataObject::IccPublicKeyRemainder, circuit_parameters.icc_pubkey_remainder_byte_len())?,
+                static_data_to_authenticate: objects.static_data_to_authenticate(signed_record_template_values)?,
+            },
+            signed_dynamic_app_data,
+            oda_data: match oda_method {
+                OdaMethod::Dda => OdaData::Dda,
+                OdaMethod::Fdda => OdaData::Fdda {
                     card_auth_related_data: CardAuthRelatedData::new(objects.required(DataObject::CardAuthenticationRelatedData)?)?,
                 },
-                Scheme::MastercardDda => SchemeData::MastercardDda,
             },
         })
     }
 
-    pub(crate) fn scheme(&self) -> Scheme {
-        match self.scheme_data {
-            SchemeData::VisaFdda { .. } => Scheme::VisaFdda,
-            SchemeData::MastercardDda => Scheme::MastercardDda,
-        }
+    #[must_use]
+    pub fn circuit_parameters(&self) -> CircuitParameters {
+        self.circuit_parameters
     }
 
     pub(crate) fn certificates(&self) -> &Certificates {
@@ -96,14 +109,14 @@ impl Card {
         &self.signed_dynamic_app_data
     }
 
-    pub(crate) fn scheme_data(&self) -> &SchemeData {
-        &self.scheme_data
+    pub(crate) fn oda_data(&self) -> &OdaData {
+        &self.oda_data
     }
 }
 
-pub(crate) enum SchemeData {
-    VisaFdda { card_auth_related_data: CardAuthRelatedData },
-    MastercardDda,
+pub(crate) enum OdaData {
+    Dda,
+    Fdda { card_auth_related_data: CardAuthRelatedData },
 }
 
 pub(crate) struct CardAuthRelatedData(Vec<u8>);
@@ -133,24 +146,6 @@ pub(crate) struct Certificates {
 }
 
 impl Certificates {
-    fn read<F: FnMut(DataObject) -> Option<Vec<u8>>>(scheme: Scheme, signed_record_template_values: &[Vec<u8>], objects: &mut ObjectReader<F>) -> Result<Self> {
-        objects.expect_supported_exponent(DataObject::IssuerPublicKeyExponent)?;
-        objects.expect_supported_exponent(DataObject::IccPublicKeyExponent)?;
-
-        let mut static_data_to_authenticate = signed_record_template_values.concat();
-        if objects.signs_application_interchange_profile()? {
-            static_data_to_authenticate.extend(objects.exactly(DataObject::ApplicationInterchangeProfile, APPLICATION_INTERCHANGE_PROFILE_BYTE_LEN)?);
-        }
-
-        Ok(Self {
-            issuer_pubkey_cert: objects.exactly(DataObject::IssuerPublicKeyCertificate, CA_PUBKEY_BYTE_LEN)?,
-            issuer_pubkey_remainder: objects.exactly(DataObject::IssuerPublicKeyRemainder, scheme.issuer_pubkey_remainder_byte_len())?,
-            icc_pubkey_cert: objects.exactly(DataObject::IccPublicKeyCertificate, scheme.issuer_pubkey_byte_len())?,
-            icc_pubkey_remainder: objects.exactly(DataObject::IccPublicKeyRemainder, scheme.icc_pubkey_remainder_byte_len())?,
-            static_data_to_authenticate,
-        })
-    }
-
     pub(crate) fn issuer_pubkey_cert(&self) -> &[u8] {
         &self.issuer_pubkey_cert
     }
@@ -203,6 +198,14 @@ impl<F: FnMut(DataObject) -> Option<Vec<u8>>> ObjectReader<F> {
         } else {
             Err(Error::InvalidCardData("a public key exponent is not 3"))
         }
+    }
+
+    fn static_data_to_authenticate(&mut self, signed_record_template_values: &[Vec<u8>]) -> Result<Vec<u8>> {
+        let mut static_data = signed_record_template_values.concat();
+        if self.signs_application_interchange_profile()? {
+            static_data.extend(self.exactly(DataObject::ApplicationInterchangeProfile, APPLICATION_INTERCHANGE_PROFILE_BYTE_LEN)?);
+        }
+        Ok(static_data)
     }
 
     fn signs_application_interchange_profile(&mut self) -> Result<bool> {

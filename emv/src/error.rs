@@ -1,11 +1,11 @@
-use crate::{DataObject, Scheme};
+use crate::{CircuitParameters, DataObject};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("{key_scheme:?} key used with {data_scheme:?} data")]
-    SchemeMismatch { key_scheme: Scheme, data_scheme: Scheme },
+    #[error("no available proving key supports the card, which needs {0:?}")]
+    UnsupportedCard(CircuitParameters),
 
     #[error("{year}-{month:02} is not a month of the years 2000 to 2099")]
     InvalidYearMonth { year: u16, month: u8 },

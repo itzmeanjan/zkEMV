@@ -14,7 +14,8 @@ use provekit_r1cs_compiler::NoirProofSchemeBuilder;
 use provekit_verifier::Verify;
 
 use crate::{
-    BinTable, CaKey, Card, Challenge, DisclosedAttributes, Error, Issued, Nullifier, Received, RequestedAttributes, Result, Scheme, witness::PublicInputs,
+    BinTable, CaKey, Card, Challenge, CircuitParameters, DisclosedAttributes, Error, Issued, Nullifier, Received, RequestedAttributes, Result,
+    witness::PublicInputs,
 };
 
 #[cfg(panic = "abort")]
@@ -25,26 +26,26 @@ const DECOMPRESSED_PROOF_MAX_BYTE_LEN_LOG2: u32 = 21;
 const DECOMPRESSED_PROOF_MAX_BYTE_LEN: u64 = 1 << DECOMPRESSED_PROOF_MAX_BYTE_LEN_LOG2;
 
 pub struct CompiledCircuit {
-    scheme: Scheme,
+    circuit_parameters: CircuitParameters,
     program: ProgramArtifact,
 }
 
 impl CompiledCircuit {
     pub fn from_nargo_json(json: &[u8]) -> Result<Self> {
         let program: ProgramArtifact = serde_json::from_slice(json).map_err(Error::InvalidCompiledCircuit)?;
-        let scheme = Scheme::from_circuit_abi(&program.abi)?;
-        Ok(Self { scheme, program })
+        let circuit_parameters = CircuitParameters::from_circuit_abi(&program.abi)?;
+        Ok(Self { circuit_parameters, program })
     }
 
     pub fn prepare(self) -> Result<(ProvingKey, VerifyingKey)> {
         let proof_scheme = ProveKitOperation::CircuitPreparation.run(|| NoirProofScheme::from_program(self.program))?;
         Ok((
             ProvingKey {
-                scheme: self.scheme,
+                circuit_parameters: self.circuit_parameters,
                 prover: Prover::from_noir_proof_scheme(proof_scheme.clone()),
             },
             VerifyingKey {
-                scheme: self.scheme,
+                circuit_parameters: self.circuit_parameters,
                 verifier: Verifier::from_noir_proof_scheme(proof_scheme),
             },
         ))
@@ -52,18 +53,20 @@ impl CompiledCircuit {
 }
 
 pub struct ProvingKey {
-    scheme: Scheme,
+    circuit_parameters: CircuitParameters,
     prover: Prover,
 }
 
 impl ProvingKey {
     #[must_use]
-    pub fn scheme(&self) -> Scheme {
-        self.scheme
+    pub fn circuit_parameters(&self) -> CircuitParameters {
+        self.circuit_parameters
     }
 
     pub fn prove(&self, challenge: &Challenge<Received>, ca_key: &CaKey, card: &Card, bin_table: Option<&BinTable>) -> Result<Proof> {
-        self.scheme.check_matches_data(card.scheme())?;
+        if card.circuit_parameters() != self.circuit_parameters {
+            return Err(Error::UnsupportedCard(card.circuit_parameters()));
+        }
         ca_key.check_not_expired(challenge.current_month())?;
         let bin_membership = match challenge.bin_root() {
             None => None,
@@ -82,20 +85,20 @@ impl ProvingKey {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         let prover: Prover = ProveKitOperation::Serialization.run(|| deserialize(bytes))?;
-        let scheme = Scheme::from_circuit_abi(prover.witness_generator.abi())?;
-        Ok(Self { scheme, prover })
+        let circuit_parameters = CircuitParameters::from_circuit_abi(prover.witness_generator.abi())?;
+        Ok(Self { circuit_parameters, prover })
     }
 }
 
 pub struct VerifyingKey {
-    scheme: Scheme,
+    circuit_parameters: CircuitParameters,
     verifier: Verifier,
 }
 
 impl VerifyingKey {
     #[must_use]
-    pub fn scheme(&self) -> Scheme {
-        self.scheme
+    pub fn circuit_parameters(&self) -> CircuitParameters {
+        self.circuit_parameters
     }
 
     pub fn verify(&self, challenge: Challenge<Issued>, ca_key: &CaKey, proof: &Proof) -> Result<Verified> {
@@ -128,8 +131,8 @@ impl VerifyingKey {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         let verifier: Verifier = ProveKitOperation::Serialization.run(|| deserialize(bytes))?;
-        let scheme = Scheme::from_circuit_abi(&verifier.abi)?;
-        Ok(Self { scheme, verifier })
+        let circuit_parameters = CircuitParameters::from_circuit_abi(&verifier.abi)?;
+        Ok(Self { circuit_parameters, verifier })
     }
 }
 

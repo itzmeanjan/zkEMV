@@ -6,6 +6,8 @@ pub(crate) const NIBBLE_MASK: u8 = (1 << NIBBLE_BIT_LEN) - 1;
 pub(crate) const BINARY_BASE: u64 = 2;
 pub(crate) const DECIMAL_BASE: u64 = 10;
 
+const CA_PUBKEY_BIT_LEN: usize = 1984;
+pub(crate) const CA_PUBKEY_BYTE_LEN: usize = CA_PUBKEY_BIT_LEN / BITS_PER_BYTE;
 pub(crate) const RSA_EXPONENT: u8 = 3;
 pub(crate) const ISSUER_PUBKEY_REMAINDER_MAX_BYTE_LEN: usize = 36;
 pub(crate) const ICC_PUBKEY_REMAINDER_MAX_BYTE_LEN: usize = 42;

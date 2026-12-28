@@ -2,11 +2,11 @@ mod common;
 
 use std::collections::HashSet;
 
-use common::{ORIGIN, current_month, prepare};
-use emv::{Challenge, Context, Scheme};
+use common::{ORIGIN, TestCircuit, current_month, prepare};
+use emv::{Challenge, Context};
 
 fn main() -> emv::Result<()> {
-    let (phone, verifier) = prepare(Scheme::VisaFdda)?;
+    let (phone, verifier) = prepare(TestCircuit::VisaFdda)?;
     let mut voted = HashSet::new();
 
     for name in ["poll-2026-10", "poll-2026-10", "poll-2026-11"] {

@@ -1,24 +1,24 @@
 use std::time::Duration;
 
 use criterion::{BatchSize, Criterion, SamplingMode, criterion_group, criterion_main};
-use emv::{CompiledCircuit, Scheme};
+use emv::CompiledCircuit;
 
 #[path = "../tests/common/mod.rs"]
 mod common;
 use common::{
-    mock::{MockTap, circuit_name, compiled_circuit_json, test_ca_table},
+    mock::{MockTap, TestCircuit, compiled_circuit_json, test_ca_table},
     session::{issue, receive},
 };
 
 const BYTES_PER_KIBIBYTE: f64 = 1024.0;
 
 fn prove_verify(criterion: &mut Criterion) {
-    for scheme in Scheme::ALL {
-        let (proving_key, verifying_key) = CompiledCircuit::from_nargo_json(&compiled_circuit_json(scheme)).unwrap().prepare().unwrap();
+    for circuit in TestCircuit::ALL {
+        let (proving_key, verifying_key) = CompiledCircuit::from_nargo_json(&compiled_circuit_json(circuit)).unwrap().prepare().unwrap();
         let ca_table = test_ca_table();
         let issued = issue();
         let received = receive(&issued);
-        let tap = MockTap::of_scheme(&received, scheme);
+        let tap = MockTap::of_circuit(&received, circuit);
         let card = tap.card().unwrap();
 
         let proof = proving_key.prove(&received, &tap.ca_key, &card, None).unwrap();
@@ -26,11 +26,11 @@ fn prove_verify(criterion: &mut Criterion) {
 
         println!(
             "{}: proof is {:.1} KiB",
-            circuit_name(scheme),
+            circuit.name(),
             f64::from(u32::try_from(proof.to_bytes().unwrap().len()).unwrap()) / BYTES_PER_KIBIBYTE
         );
 
-        let mut group = criterion.benchmark_group(circuit_name(scheme));
+        let mut group = criterion.benchmark_group(circuit.name());
         group.sample_size(10).sampling_mode(SamplingMode::Flat);
 
         group.measurement_time(Duration::from_secs(20));
@@ -45,7 +45,7 @@ fn prove_verify(criterion: &mut Criterion) {
                 || {
                     let issued = issue();
                     let received = receive(&issued);
-                    let tap = MockTap::of_scheme(&received, scheme);
+                    let tap = MockTap::of_circuit(&received, circuit);
                     let proof = proving_key.prove(&received, &tap.ca_key, &tap.card().unwrap(), None).unwrap();
                     let ca_key = ca_table.lookup_by_proof(&proof).unwrap();
                     (issued, ca_key, proof)

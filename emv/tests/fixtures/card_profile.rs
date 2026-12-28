@@ -1,4 +1,4 @@
-use emv::Scheme;
+use emv::OdaMethod;
 use serde::Serialize;
 
 use crate::{
@@ -12,7 +12,7 @@ const MASTERCARD_STATIC_RECORD_BYTE_LEN: usize = 129;
 const VISA_STATIC_RECORD_BYTE_LEN: usize = 20;
 
 pub(crate) struct CardProfile {
-    pub(crate) scheme: Scheme,
+    pub(crate) oda_method: OdaMethod,
     pub(crate) package: &'static str,
     pub(crate) fixture_name: &'static str,
     pub(crate) test_vectors_module: &'static str,
@@ -28,7 +28,7 @@ pub(crate) struct CardProfile {
 impl CardProfile {
     pub(crate) const ALL: [Self; 3] = [
         Self {
-            scheme: Scheme::VisaFdda,
+            oda_method: OdaMethod::Fdda,
             package: "visa/fdda",
             fixture_name: "visa_fdda",
             test_vectors_module: "vectors",
@@ -46,7 +46,7 @@ impl CardProfile {
             },
         },
         Self {
-            scheme: Scheme::MastercardDda,
+            oda_method: OdaMethod::Dda,
             package: "mastercard/dda",
             fixture_name: "mastercard_dda",
             test_vectors_module: "vectors",
@@ -68,7 +68,7 @@ impl CardProfile {
             },
         },
         Self {
-            scheme: Scheme::VisaFdda,
+            oda_method: OdaMethod::Fdda,
             package: "visa/fdda",
             fixture_name: "visa_fdda_oda",
             test_vectors_module: "vectors_oda",

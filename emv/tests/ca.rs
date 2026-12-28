@@ -1,9 +1,9 @@
-use emv::{CaTable, Error, Result, Scheme};
+use emv::{CaTable, Error, Result};
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 
-const VISA_RID: [u8; 5] = Scheme::VisaFdda.rid();
-const MASTERCARD_RID: [u8; 5] = Scheme::MastercardDda.rid();
+const VISA_RID: [u8; 5] = [0xA0, 0x00, 0x00, 0x00, 0x03];
+const MASTERCARD_RID: [u8; 5] = [0xA0, 0x00, 0x00, 0x00, 0x04];
 const AMEX_RID: [u8; 5] = [0xA0, 0x00, 0x00, 0x00, 0x25];
 
 const VISA_1408_BIT_KEY_INDEX: u8 = 0x08;
@@ -83,12 +83,9 @@ fn rejection_reason(loaded: Result<CaTable>) -> &'static str {
 #[test]
 fn lookup_trusts_every_key_of_the_circuits_width() {
     let table = published_ca_table();
-    for (scheme, indexes) in [
-        (Scheme::VisaFdda, VISA_1984_BIT_KEY_INDEXES),
-        (Scheme::MastercardDda, MASTERCARD_1984_BIT_KEY_INDEXES),
-    ] {
+    for (rid, indexes) in [(VISA_RID, VISA_1984_BIT_KEY_INDEXES), (MASTERCARD_RID, MASTERCARD_1984_BIT_KEY_INDEXES)] {
         for index in indexes {
-            assert!(table.lookup(scheme.rid(), index).is_ok(), "{index:02X}");
+            assert!(table.lookup(rid, index).is_ok(), "{index:02X}");
         }
     }
 }

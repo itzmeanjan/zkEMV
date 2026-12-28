@@ -5,8 +5,7 @@ use sha1::{Digest, Sha1};
 
 use crate::{
     Error, Proof, Result, YearMonth,
-    layout::{BYTE_TOP_BIT, RID_BYTE_LEN, RSA_EXPONENT},
-    scheme::CA_PUBKEY_BYTE_LEN,
+    layout::{BYTE_TOP_BIT, CA_PUBKEY_BYTE_LEN, RID_BYTE_LEN, RSA_EXPONENT},
 };
 
 const DATE_PART_DIGIT_COUNTS: [usize; 3] = [4, 2, 2];
@@ -177,8 +176,7 @@ mod tests {
     use super::{CaKey, CaModulus, CaTable, CaTableEntry, ExpiryMonth};
     use crate::{
         Error, YearMonth,
-        layout::{RID_BYTE_LEN, RSA_EXPONENT},
-        scheme::CA_PUBKEY_BYTE_LEN,
+        layout::{CA_PUBKEY_BYTE_LEN, RID_BYTE_LEN, RSA_EXPONENT},
     };
 
     #[test]

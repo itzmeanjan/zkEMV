@@ -3,16 +3,16 @@ use std::collections::BTreeMap;
 use acir::AcirField;
 use ark_bn254::Fr;
 use ark_ff::Zero;
-use noirc_abi::{Abi, AbiType, InputMap, input_parser::InputValue};
+use noirc_abi::{Abi, InputMap, input_parser::InputValue};
 use provekit_common::{FieldElement, NoirElement, utils::noir_to_native};
 
 use crate::{
     BinRoot, CaKey, Card, Challenge, Error, RequestedAttributes, Result,
     bin_table::{BinMembership, BinRange, TREE_DEPTH},
-    card::{Certificates, SchemeData},
+    card::{Certificates, OdaData},
+    circuit::CircuitType,
     field::ToBeByteArray,
-    layout::{BITS_PER_BYTE, ICC_PUBKEY_REMAINDER_MAX_BYTE_LEN, ISSUER_PUBKEY_REMAINDER_MAX_BYTE_LEN, RSA_EXPONENT},
-    scheme::CA_PUBKEY_BYTE_LEN,
+    layout::{BITS_PER_BYTE, CA_PUBKEY_BYTE_LEN, ICC_PUBKEY_REMAINDER_MAX_BYTE_LEN, ISSUER_PUBKEY_REMAINDER_MAX_BYTE_LEN, RSA_EXPONENT},
 };
 
 const LIMB_BYTE_LEN: usize = 15;
@@ -55,8 +55,8 @@ impl<'abi> PublicInputs<'abi> {
         let card_type = CircuitType::of_card(self.abi).ok_or_else(|| self.unknown_circuit())?;
         let certificates = ("certificates", self.certificates(card_type, card.certificates())?);
         let signed_dynamic_app_data = ("signed_dynamic_app_data", card.signed_dynamic_app_data().into());
-        let card = match card.scheme_data() {
-            SchemeData::VisaFdda { card_auth_related_data } => {
+        let card = match card.oda_data() {
+            OdaData::Fdda { card_auth_related_data } => {
                 let capacity = card_type
                     .field("card_auth_related_data")
                     .and_then(CircuitType::bounded_vec_capacity)
@@ -70,7 +70,7 @@ impl<'abi> PublicInputs<'abi> {
                     ),
                 ])
             }
-            SchemeData::MastercardDda => CircuitValue::record([certificates, signed_dynamic_app_data]),
+            OdaData::Dda => CircuitValue::record([certificates, signed_dynamic_app_data]),
         };
         self.values.insert("card".to_owned(), card.0);
         self.values.insert("bin_membership".to_owned(), CircuitValue::from(bin_membership).0);
@@ -113,32 +113,6 @@ pub(crate) struct ProverInputs(InputMap);
 impl ProverInputs {
     pub(crate) fn into_input_map(self) -> InputMap {
         self.0
-    }
-}
-
-#[derive(Clone, Copy)]
-struct CircuitType<'abi>(&'abi AbiType);
-
-impl<'abi> CircuitType<'abi> {
-    fn of_card(abi: &'abi Abi) -> Option<Self> {
-        abi.parameters
-            .iter()
-            .find(|parameter| parameter.name == "card")
-            .map(|parameter| Self(&parameter.typ))
-    }
-
-    fn field(self, field_name: &str) -> Option<Self> {
-        let AbiType::Struct { fields, .. } = self.0 else {
-            return None;
-        };
-        fields.iter().find(|(name, _)| name == field_name).map(|(_, field_type)| Self(field_type))
-    }
-
-    fn bounded_vec_capacity(self) -> Option<usize> {
-        let AbiType::Array { length, .. } = self.field("storage")?.0 else {
-            return None;
-        };
-        usize::try_from(*length).ok()
     }
 }
 

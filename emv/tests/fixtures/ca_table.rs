@@ -1,4 +1,3 @@
-use emv::Scheme;
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
@@ -10,12 +9,14 @@ use crate::{
 };
 
 pub(crate) const TEST_CA_KEY_INDEX: u8 = 0xEE;
+const RID_BYTE_LEN: usize = 5;
+const TEST_RIDS: [[u8; RID_BYTE_LEN]; 2] = [[0xA0, 0x00, 0x00, 0x00, 0x03], [0xA0, 0x00, 0x00, 0x00, 0x04]];
 
 #[derive(Serialize)]
 struct CaTableJson {
     sources: [Source; 1],
     fields: FieldDescriptions,
-    keys: [CaKeyJson; Scheme::ALL.len()],
+    keys: [CaKeyJson; TEST_RIDS.len()],
 }
 
 #[derive(Serialize)]
@@ -55,16 +56,16 @@ struct CaKeyJson {
 }
 
 impl CaKeyJson {
-    fn new(scheme: Scheme, modulus: &[u8]) -> Self {
+    fn new(rid: [u8; RID_BYTE_LEN], modulus: &[u8]) -> Self {
         let checksum = Sha1::new()
-            .chain_update(scheme.rid())
+            .chain_update(rid)
             .chain_update([TEST_CA_KEY_INDEX])
             .chain_update(modulus)
             .chain_update([RSA_EXPONENT])
             .finalize();
         Self {
             scheme: "TEST",
-            rid: const_hex::encode_upper(scheme.rid()),
+            rid: const_hex::encode_upper(rid),
             index: const_hex::encode_upper([TEST_CA_KEY_INDEX]),
             exponent: const_hex::encode_upper([RSA_EXPONENT]),
             modulus_bits: CA_PUBKEY_BIT_LEN,
@@ -84,6 +85,6 @@ pub(crate) fn test_ca_table_json(ca_key: &RsaKey, published_ca_table: &[u8]) -> 
             retrieved: None,
         }],
         fields: published.fields,
-        keys: Scheme::ALL.map(|scheme| CaKeyJson::new(scheme, &modulus)),
+        keys: TEST_RIDS.map(|rid| CaKeyJson::new(rid, &modulus)),
     })
 }

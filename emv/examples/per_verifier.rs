@@ -2,11 +2,11 @@ mod common;
 
 use std::collections::HashSet;
 
-use common::{ORIGIN, current_month, prepare};
-use emv::{Challenge, Scheme};
+use common::{ORIGIN, TestCircuit, current_month, prepare};
+use emv::Challenge;
 
 fn main() -> emv::Result<()> {
-    let (phone, verifier) = prepare(Scheme::VisaFdda)?;
+    let (phone, verifier) = prepare(TestCircuit::VisaFdda)?;
     let mut claimed = HashSet::new();
 
     for attempt in 1..=2 {
