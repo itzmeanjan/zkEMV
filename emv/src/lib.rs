@@ -32,7 +32,7 @@ pub use bin_table::{BinRoot, BinTable, BrandCode, CardType, CountryCode};
 pub use ca::{CaKey, CaTable};
 pub use card::{Card, DataObject};
 pub use challenge::{Challenge, Context, FDDA_AMOUNT_AUTHORISED, FDDA_CURRENCY_CODE, Issued, Received, YearMonth};
-pub use circuit::{CircuitParameters, OdaMethod};
+pub use circuit::{CircuitId, CircuitParameters, OdaMethod};
 pub use disclosure::{DisclosedAttributes, RequestedAttributes};
 pub use error::{Error, Result};
 pub use keys::{CompiledCircuit, Proof, ProvingKey, Verified, VerifyingKey};

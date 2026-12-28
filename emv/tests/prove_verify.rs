@@ -18,6 +18,8 @@ const TEST_CA_KEY_INDEX: u8 = 0xEE;
 const OTHER_VISA_CA_KEY_INDEX: u8 = 0x09;
 const EXPIRING_MASTERCARD_CA_KEY_INDEX: u8 = 0x06;
 
+const CIRCUIT_ID_BYTE_LEN: usize = 32;
+
 const FIRST_NONCE_BYTE_OFFSET: usize = 0;
 const NONCE_BYTE_LEN: usize = 4;
 const LAST_NONCE_BYTE_OFFSET: usize = NONCE_BYTE_LEN - 1;
@@ -73,6 +75,8 @@ impl CircuitKeys {
                 proving_key: ProvingKey::from_bytes(&proving_key.to_bytes().unwrap()).unwrap(),
                 verifying_key: VerifyingKey::from_bytes(&verifying_key.to_bytes().unwrap()).unwrap(),
             };
+            assert_eq!(deserialized.proving_key.circuit_id(), proving_key.circuit_id());
+            assert_eq!(deserialized.verifying_key.circuit_id(), proving_key.circuit_id());
             assert_eq!(deserialized.proving_key.circuit_parameters(), proving_key.circuit_parameters());
             assert_eq!(deserialized.verifying_key.circuit_parameters(), verifying_key.circuit_parameters());
             deserialized
@@ -161,9 +165,17 @@ fn nullifier_from_proof(issued: Challenge<Issued>, circuit: TestCircuit) -> Null
 }
 
 fn forged(proof: &Proof, alter_public_inputs: impl FnOnce(&mut [FieldElement])) -> Proof {
-    let mut forged: NoirProof = file::deserialize(&proof.to_bytes().unwrap()).unwrap();
+    let bytes = proof.to_bytes().unwrap();
+    let (circuit_id, noir_proof) = bytes.split_at(CIRCUIT_ID_BYTE_LEN);
+    let mut forged: NoirProof = file::deserialize(noir_proof).unwrap();
     alter_public_inputs(&mut forged.public_inputs.0);
-    Proof::from_bytes(&file::serialize(&forged).unwrap()).unwrap()
+    Proof::from_bytes(&[circuit_id, &file::serialize(&forged).unwrap()].concat()).unwrap()
+}
+
+fn with_circuit_id(proof: &Proof, circuit_id: [u8; CIRCUIT_ID_BYTE_LEN]) -> Proof {
+    let mut bytes = proof.to_bytes().unwrap();
+    bytes[..CIRCUIT_ID_BYTE_LEN].copy_from_slice(&circuit_id);
+    Proof::from_bytes(&bytes).unwrap()
 }
 
 #[test]
@@ -336,10 +348,38 @@ fn proof_under_a_ca_modulus_expired_for_any_rid_is_rejected() {
 }
 
 #[test]
-fn proof_is_rejected_by_another_circuits_key() {
+fn circuit_id_is_the_same_for_each_preparation_and_different_for_each_circuit() {
+    let circuit_ids = TestCircuit::ALL.map(|circuit| {
+        let (proving_key, verifying_key) = CompiledCircuit::from_nargo_json(&mock::compiled_circuit_json(circuit))
+            .unwrap()
+            .prepare()
+            .unwrap();
+        assert_eq!(proving_key.circuit_id(), CircuitKeys::of(circuit).proving_key.circuit_id());
+        assert_eq!(verifying_key.circuit_id(), proving_key.circuit_id());
+        assert_eq!(stale_proof(circuit).circuit_id(), proving_key.circuit_id());
+        proving_key.circuit_id()
+    });
+    assert_ne!(circuit_ids[0], circuit_ids[1]);
+}
+
+#[test]
+fn proof_of_another_circuit_is_rejected() {
     let issued = issue();
     let visa_proof = prove(&receive(&issued), TestCircuit::VisaFdda).unwrap();
     let error = verify(issued, TestCircuit::MastercardDda, &visa_proof).unwrap_err();
+    assert!(
+        matches!(error, Error::UnacceptedCircuit(circuit_id) if circuit_id == visa_proof.circuit_id()),
+        "{error}"
+    );
+}
+
+#[test]
+fn proof_with_the_id_of_another_circuit_is_rejected() {
+    let mastercard_circuit_id = CircuitKeys::of(TestCircuit::MastercardDda).verifying_key.circuit_id();
+    let issued = issue();
+    let visa_proof = prove(&receive(&issued), TestCircuit::VisaFdda).unwrap();
+    let relabelled_proof = with_circuit_id(&visa_proof, mastercard_circuit_id.to_be_bytes());
+    let error = verify(issued, TestCircuit::MastercardDda, &relabelled_proof).unwrap_err();
     assert!(matches!(error, Error::InvalidProof(_)), "{error}");
 }
 
@@ -384,7 +424,13 @@ fn tampered_card_cannot_be_proved() {
 #[test]
 fn malformed_bytes_are_errors() {
     let proof = stale_proof(TestCircuit::VisaFdda).to_bytes().unwrap();
-    for bytes in [&[][..], &[0; 64], &proof[..100]] {
+    for bytes in [
+        &[][..],
+        &[0; 64],
+        &proof[..CIRCUIT_ID_BYTE_LEN - 1],
+        &proof[..CIRCUIT_ID_BYTE_LEN],
+        &proof[..100],
+    ] {
         assert!(matches!(ProvingKey::from_bytes(bytes), Err(Error::Serialization(_))));
         assert!(matches!(VerifyingKey::from_bytes(bytes), Err(Error::Serialization(_))));
         assert!(matches!(Proof::from_bytes(bytes), Err(Error::Serialization(_))));
@@ -400,7 +446,7 @@ fn decompression_bomb_is_rejected() {
     const COMPRESSED_BOMB_MAX_BYTE_LEN: usize = 10_000;
 
     let proof = stale_proof(TestCircuit::VisaFdda).to_bytes().unwrap();
-    let header = &proof[..PROVEKIT_HEADER_BYTE_LEN];
+    let header = &proof[..CIRCUIT_ID_BYTE_LEN + PROVEKIT_HEADER_BYTE_LEN];
     let decode = |compressed: Vec<u8>| Proof::from_bytes(&[header, &compressed].concat());
     let zeros = vec![0; LARGEST_BOMB_BYTE_LEN];
     let frame = |byte_len: usize| zstd::encode_all(&zeros[..byte_len], 0).unwrap();

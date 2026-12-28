@@ -1,4 +1,4 @@
-use crate::{CircuitParameters, DataObject};
+use crate::{CircuitId, CircuitParameters, DataObject};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -52,6 +52,9 @@ pub enum Error {
 
     #[error("the BIN table has no range for the card's PAN")]
     PanNotInBinTable,
+
+    #[error("the verifier does not accept a proof of the circuit {0}")]
+    UnacceptedCircuit(CircuitId),
 
     #[error("the proof's public inputs are not this challenge and CA key")]
     PublicInputsMismatch,

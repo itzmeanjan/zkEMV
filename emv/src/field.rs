@@ -44,6 +44,7 @@ impl Poseidon2Digest {
 pub(crate) struct DomainSeparator(&'static [u8]);
 
 impl DomainSeparator {
+    pub(crate) const CIRCUIT_ID: Self = Self(b"zkEMV circuit id v1");
     pub(crate) const NULLIFIER: Self = Self(b"zkEMV nullifier v1");
     pub(crate) const SCOPE: Self = Self(b"zkEMV scope v1");
 }

@@ -1,8 +1,13 @@
+use std::fmt;
+
+use anyhow::Context;
 use noirc_abi::{Abi, AbiType};
+use provekit_common::Verifier;
 
 use crate::{
     Error, Result,
-    layout::{ICC_PUBKEY_REMAINDER_MAX_BYTE_LEN, ISSUER_PUBKEY_REMAINDER_MAX_BYTE_LEN},
+    field::{DomainSeparator, HashInput, ToBeByteArray},
+    layout::{FIELD_BYTE_LEN, ICC_PUBKEY_REMAINDER_MAX_BYTE_LEN, ISSUER_PUBKEY_REMAINDER_MAX_BYTE_LEN},
 };
 
 const MAIN_PARAMETERS: [&str; 4] = ["trust_anchors", "challenge", CARD_PARAMETER, "bin_membership"];
@@ -102,6 +107,37 @@ impl CircuitParameters {
         self.icc_pubkey_byte_len
             .saturating_add(ICC_PUBKEY_REMAINDER_MAX_BYTE_LEN)
             .saturating_sub(self.issuer_pubkey_byte_len)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CircuitId([u8; FIELD_BYTE_LEN]);
+
+impl CircuitId {
+    pub(crate) fn from_verifier(verifier: &Verifier) -> anyhow::Result<Self> {
+        let uncompressed = postcard::to_allocvec(verifier).context("while encoding the verifying key")?;
+        let digest = HashInput::new(DomainSeparator::CIRCUIT_ID).with_length_prefixed_lanes(&uncompressed).digest();
+        Ok(Self(digest.to_field().to_be_byte_array()))
+    }
+
+    pub(crate) fn split_from(bytes: &[u8]) -> anyhow::Result<(Self, &[u8])> {
+        let (circuit_id, rest) = bytes.split_first_chunk().context("the circuit identifier is truncated")?;
+        Ok((Self(*circuit_id), rest))
+    }
+
+    pub(crate) fn prepend_to(self, bytes: &[u8]) -> Vec<u8> {
+        [&self.0, bytes].concat()
+    }
+
+    #[must_use]
+    pub fn to_be_bytes(self) -> [u8; FIELD_BYTE_LEN] {
+        self.0
+    }
+}
+
+impl fmt::Display for CircuitId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "0x{}", const_hex::encode(self.0))
     }
 }
 
