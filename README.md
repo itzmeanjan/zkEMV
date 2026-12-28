@@ -29,6 +29,8 @@ Across the chain, it checks that the issuer identifier matches the PAN[^pan] pre
 
 `resources/data/certificate-authority-public-keys.json` holds scheme CA public keys, built from community-maintained lists[^emv-bertlv][^eftlab-ca-keys], keeping only keys whose published checksum verifies; not authoritative.
 The verifier picks the CA keys it trusts; a production deployment of verifier should trust only the official distribution of CA keys.
+The `emv` crate accepts a proof under any key in the CA key table of the verifier, whichever scheme owns the key, so that table must hold only the keys of the schemes that the verifier accepts.
+If a CA modulus occurs more than once in the table, its earliest expiry date applies.
 
 The scope sets what a verifier can recognise:
 

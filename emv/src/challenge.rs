@@ -17,7 +17,7 @@ const NO_REQUESTED_ATTRIBUTES: u8 = RequestedAttributes::NONE.bits();
 pub const VISA_AMOUNT_AUTHORISED: [u8; AMOUNT_AUTHORISED_BYTE_LEN] = [0; AMOUNT_AUTHORISED_BYTE_LEN];
 pub const VISA_CURRENCY_CODE: [u8; CURRENCY_CODE_BYTE_LEN] = [0; CURRENCY_CODE_BYTE_LEN];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct YearMonth {
     two_digit_year: u8,
     month: u8,

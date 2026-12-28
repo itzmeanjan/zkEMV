@@ -63,7 +63,6 @@ impl ProvingKey {
     }
 
     pub fn prove(&self, challenge: &Challenge<Received>, ca_key: &CaKey, card: &Card, bin_table: Option<&BinTable>) -> Result<Proof> {
-        self.scheme.check_matches_data(ca_key.scheme())?;
         self.scheme.check_matches_data(card.scheme())?;
         ca_key.check_not_expired(challenge.current_month())?;
         let bin_membership = match challenge.bin_root() {
@@ -100,7 +99,6 @@ impl VerifyingKey {
     }
 
     pub fn verify(&self, challenge: Challenge<Issued>, ca_key: &CaKey, proof: &Proof) -> Result<Verified> {
-        self.scheme.check_matches_data(ca_key.scheme())?;
         ca_key.check_not_expired(challenge.current_month())?;
 
         let expected_parameters = PublicInputs::new(&self.verifier.abi, &challenge, ca_key).to_fields()?;

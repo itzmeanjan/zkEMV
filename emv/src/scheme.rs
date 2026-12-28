@@ -32,10 +32,6 @@ impl Scheme {
         }
     }
 
-    pub(crate) fn from_rid(rid: [u8; RID_BYTE_LEN]) -> Option<Self> {
-        Self::ALL.into_iter().find(|scheme| scheme.rid() == rid)
-    }
-
     pub(crate) fn check_matches_data(self, data_scheme: Self) -> Result<()> {
         if self == data_scheme {
             Ok(())

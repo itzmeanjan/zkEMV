@@ -4,7 +4,7 @@ use serde_json::Value;
 use sha1::{Digest, Sha1};
 
 use crate::{
-    Error, Proof, Result, Scheme, YearMonth,
+    Error, Proof, Result, YearMonth,
     layout::{BYTE_TOP_BIT, RID_BYTE_LEN, RSA_EXPONENT},
     scheme::CA_PUBKEY_BYTE_LEN,
 };
@@ -39,27 +39,32 @@ impl CaTable {
     }
 
     pub fn lookup(&self, rid: [u8; RID_BYTE_LEN], ca_pubkey_index: u8) -> Result<CaKey> {
-        if Scheme::from_rid(rid).is_none() {
-            return Err(Error::UnsupportedRid);
-        }
-        self.entries
-            .iter()
-            .filter(|entry| entry.rid == rid && entry.ca_pubkey_index == ca_pubkey_index)
-            .find_map(CaTableEntry::to_ca_key)
+        self.ca_keys(|entry| entry.rid == rid && entry.ca_pubkey_index == ca_pubkey_index)
+            .next()
             .ok_or(Error::UntrustedCaKey)
     }
 
     pub fn lookup_by_proof(&self, proof: &Proof) -> Result<CaKey> {
-        let mut matching_keys = self
-            .entries
+        self.ca_keys(|_| true)
+            .find(|ca_key| proof.unverified_public_inputs().starts_with(&ca_key.modulus_limbs()))
+            .ok_or(Error::UntrustedCaKey)
+    }
+
+    fn ca_keys(&self, is_wanted: impl Fn(&CaTableEntry) -> bool) -> impl Iterator<Item = CaKey> {
+        self.entries.iter().filter(move |entry| is_wanted(entry)).filter_map(|entry| {
+            Some(CaKey {
+                modulus: entry.circuit_modulus()?,
+                expiry_month: self.earliest_expiry_month(&entry.modulus),
+            })
+        })
+    }
+
+    fn earliest_expiry_month(&self, modulus: &[u8]) -> Option<ExpiryMonth> {
+        self.entries
             .iter()
-            .filter_map(CaTableEntry::to_ca_key)
-            .filter(|ca_key| proof.unverified_public_inputs().starts_with(&ca_key.modulus_limbs()));
-        let ca_key = matching_keys.next().ok_or(Error::UntrustedCaKey)?;
-        match matching_keys.next() {
-            None => Ok(ca_key),
-            Some(_) => Err(Error::AmbiguousCaKey),
-        }
+            .filter(|entry| entry.modulus == modulus)
+            .filter_map(|entry| entry.expiry_month)
+            .min()
     }
 }
 
@@ -111,31 +116,18 @@ impl CaTableEntry {
         })
     }
 
-    fn to_ca_key(&self) -> Option<CaKey> {
-        if self.exponent != [RSA_EXPONENT] {
-            return None;
-        }
-        Some(CaKey {
-            scheme: Scheme::from_rid(self.rid)?,
-            modulus: CaModulus::from_be_bytes(&self.modulus)?,
-            expiry_month: self.expiry_month,
-        })
+    fn circuit_modulus(&self) -> Option<CaModulus> {
+        (self.exponent == [RSA_EXPONENT]).then(|| CaModulus::from_be_bytes(&self.modulus)).flatten()
     }
 }
 
 #[derive(Debug)]
 pub struct CaKey {
-    scheme: Scheme,
     modulus: CaModulus,
     expiry_month: Option<ExpiryMonth>,
 }
 
 impl CaKey {
-    #[must_use]
-    pub fn scheme(&self) -> Scheme {
-        self.scheme
-    }
-
     pub(crate) fn modulus(&self) -> &[u8; CA_PUBKEY_BYTE_LEN] {
         &self.modulus.0
     }
@@ -159,7 +151,7 @@ impl CaModulus {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct ExpiryMonth(YearMonth);
 
 impl ExpiryMonth {
@@ -182,13 +174,16 @@ impl ExpiryMonth {
 
 #[cfg(test)]
 mod tests {
-    use super::{CaKey, CaModulus, ExpiryMonth};
-    use crate::{Error, Scheme, YearMonth, scheme::CA_PUBKEY_BYTE_LEN};
+    use super::{CaKey, CaModulus, CaTable, CaTableEntry, ExpiryMonth};
+    use crate::{
+        Error, YearMonth,
+        layout::{RID_BYTE_LEN, RSA_EXPONENT},
+        scheme::CA_PUBKEY_BYTE_LEN,
+    };
 
     #[test]
     fn key_is_valid_through_its_expiry_month() {
         let key = CaKey {
-            scheme: Scheme::VisaFdda,
             modulus: CaModulus([0xFF; CA_PUBKEY_BYTE_LEN]),
             expiry_month: ExpiryMonth::from_iso_date("2026-09-15"),
         };
@@ -207,9 +202,26 @@ mod tests {
     }
 
     #[test]
+    fn entries_with_one_modulus_are_one_key_with_the_earliest_expiry_month() {
+        let entry = |first_rid_byte: u8, expires: Option<&str>| CaTableEntry {
+            rid: [first_rid_byte; RID_BYTE_LEN],
+            ca_pubkey_index: 1,
+            exponent: vec![RSA_EXPONENT],
+            modulus: vec![0xFF; CA_PUBKEY_BYTE_LEN],
+            expiry_month: expires.and_then(ExpiryMonth::from_iso_date),
+        };
+        let table = CaTable {
+            entries: vec![entry(1, None), entry(2, Some("2028-12-31")), entry(3, Some("2027-06-30"))],
+        };
+        for first_rid_byte in [1, 2, 3] {
+            let expiry_month = table.lookup([first_rid_byte; RID_BYTE_LEN], 1).ok().and_then(|key| key.expiry_month);
+            assert_eq!(expiry_month.map(|month| month.0.yymm()), Some(2706));
+        }
+    }
+
+    #[test]
     fn key_without_an_expiry_month_does_not_expire() {
         let key = CaKey {
-            scheme: Scheme::VisaFdda,
             modulus: CaModulus([0xFF; CA_PUBKEY_BYTE_LEN]),
             expiry_month: None,
         };

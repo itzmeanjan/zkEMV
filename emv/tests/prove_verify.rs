@@ -6,7 +6,6 @@ use emv::{
 };
 use provekit_common::{FieldElement, NoirProof, file};
 use serde_json::json;
-use sha1::{Digest, Sha1};
 
 mod common;
 use common::{
@@ -18,7 +17,6 @@ const VISA_WITH_STATIC_DATA_FIXTURE: &str = "visa_fdda_oda";
 const TEST_CA_KEY_INDEX: u8 = 0xEE;
 const OTHER_VISA_CA_KEY_INDEX: u8 = 0x09;
 const EXPIRING_MASTERCARD_CA_KEY_INDEX: u8 = 0x06;
-const UNSUPPORTED_RID: [u8; 5] = [0xA0, 0x00, 0x00, 0x00, 0x29];
 
 const FIRST_NONCE_BYTE_OFFSET: usize = 0;
 const NONCE_BYTE_LEN: usize = 4;
@@ -82,20 +80,9 @@ impl CircuitKeys {
     }
 }
 
-struct StaleProof {
-    challenge: Challenge<Received>,
-    proof: Proof,
-}
-
-impl StaleProof {
-    fn of(scheme: Scheme) -> &'static Self {
-        static PROOFS: PerScheme<StaleProof> = PerScheme::new();
-        PROOFS.get_or_init(scheme, || {
-            let challenge = receive(&issue());
-            let proof = prove(&challenge, scheme).unwrap();
-            Self { challenge, proof }
-        })
-    }
+fn stale_proof(scheme: Scheme) -> &'static Proof {
+    static PROOFS: PerScheme<Proof> = PerScheme::new();
+    PROOFS.get_or_init(scheme, || prove(&receive(&issue()), scheme).unwrap())
 }
 
 fn bin_table_json() -> Vec<u8> {
@@ -154,13 +141,13 @@ fn prove(challenge: &Challenge<Received>, scheme: Scheme) -> Result<Proof> {
 }
 
 fn prove_tap_without_bin_table(challenge: &Challenge<Received>, tap: &MockTap) -> Result<Proof> {
-    CircuitKeys::of(tap.ca_key.scheme())
+    CircuitKeys::of(tap.scheme)
         .proving_key
         .prove(challenge, &tap.ca_key, &tap.card().unwrap(), None)
 }
 
 fn verify(issued: Challenge<Issued>, scheme: Scheme, proof: &Proof) -> Result<Verified> {
-    let ca_key = mock::trusted_ca_table(scheme).lookup_by_proof(proof)?;
+    let ca_key = mock::test_ca_table().lookup_by_proof(proof)?;
     CircuitKeys::of(scheme).verifying_key.verify(issued, &ca_key, proof)
 }
 
@@ -268,7 +255,7 @@ fn certificates_are_valid_through_their_expiry_month() {
 #[test]
 fn proof_for_another_challenge_is_rejected() {
     for scheme in Scheme::ALL {
-        let error = verify(issue(), scheme, &StaleProof::of(scheme).proof).unwrap_err();
+        let error = verify(issue(), scheme, stale_proof(scheme)).unwrap_err();
         assert!(matches!(error, Error::PublicInputsMismatch), "{error}");
     }
 }
@@ -313,7 +300,7 @@ fn expired_ca_key_is_refused() {
 
     let error = keys
         .verifying_key
-        .verify(issue_in_month(month_after_expiry), &ca_key, &StaleProof::of(Scheme::MastercardDda).proof)
+        .verify(issue_in_month(month_after_expiry), &ca_key, stale_proof(Scheme::MastercardDda))
         .unwrap_err();
     assert!(matches!(error, Error::ExpiredCaKey), "{error}");
 
@@ -326,48 +313,23 @@ fn expired_ca_key_is_refused() {
 #[test]
 fn proof_under_an_unknown_ca_modulus_is_rejected() {
     for scheme in Scheme::ALL {
-        let error = published_ca_table().lookup_by_proof(&StaleProof::of(scheme).proof).unwrap_err();
+        let error = published_ca_table().lookup_by_proof(stale_proof(scheme)).unwrap_err();
         assert!(matches!(error, Error::UntrustedCaKey), "{error}");
     }
 }
 
 #[test]
-fn proof_under_an_expired_ca_key_is_rejected() {
+fn proof_under_a_ca_modulus_expired_for_any_rid_is_rejected() {
     let issued = issue();
     let proof = prove(&receive(&issued), Scheme::VisaFdda).unwrap();
-    let mut expired_key = mock::test_ca_key_json(Scheme::VisaFdda);
-    expired_key["expires"] = json!("2026-08-31");
+    let mut table = mock::test_ca_keys_json();
+    table["keys"][0]["expires"] = json!("2026-08-31");
+    assert_eq!(table["keys"][0]["modulus"], table["keys"][1]["modulus"]);
+    assert!(table["keys"][1]["expires"].is_null());
 
-    let ca_key = mock::ca_table_of(&[expired_key]).lookup_by_proof(&proof).unwrap();
+    let ca_key = CaTable::from_json(table.to_string().as_bytes()).unwrap().lookup_by_proof(&proof).unwrap();
     let error = CircuitKeys::of(Scheme::VisaFdda).verifying_key.verify(issued, &ca_key, &proof).unwrap_err();
     assert!(matches!(error, Error::ExpiredCaKey), "{error}");
-}
-
-#[test]
-fn proof_under_an_ambiguous_ca_modulus_is_rejected() {
-    for scheme in Scheme::ALL {
-        let error = mock::test_ca_table().lookup_by_proof(&StaleProof::of(scheme).proof).unwrap_err();
-        assert!(matches!(error, Error::AmbiguousCaKey), "{error}");
-    }
-}
-
-#[test]
-fn ca_modulus_shared_with_an_unsupported_rid_is_not_ambiguous() {
-    let visa_key = mock::test_ca_key_json(Scheme::VisaFdda);
-    let checksum = Sha1::new()
-        .chain_update(UNSUPPORTED_RID)
-        .chain_update(mock::decode_hex(&visa_key["index"]))
-        .chain_update(mock::decode_hex(&visa_key["modulus"]))
-        .chain_update(mock::decode_hex(&visa_key["exponent"]))
-        .finalize();
-    let mut unsupported_key = visa_key.clone();
-    unsupported_key["rid"] = json!(const_hex::encode_upper(UNSUPPORTED_RID));
-    unsupported_key["checksum"] = json!(const_hex::encode_upper(checksum));
-
-    let ca_key = mock::ca_table_of(&[unsupported_key, visa_key])
-        .lookup_by_proof(&StaleProof::of(Scheme::VisaFdda).proof)
-        .unwrap();
-    assert_eq!(ca_key.scheme(), Scheme::VisaFdda);
 }
 
 #[test]
@@ -381,7 +343,7 @@ fn proof_is_rejected_by_other_schemes_key() {
 #[test]
 fn forged_nonce_is_rejected() {
     let issued = issue();
-    let stale_proof = &StaleProof::of(Scheme::MastercardDda).proof;
+    let stale_proof = stale_proof(Scheme::MastercardDda);
     let forged_proof = forged(stale_proof, |public_inputs| {
         for (input, nonce_byte) in public_inputs[NONCE_INPUT_OFFSET..].iter_mut().zip(issued.nonce()) {
             *input = FieldElement::from(nonce_byte);
@@ -389,24 +351,6 @@ fn forged_nonce_is_rejected() {
     });
     let error = verify(issued, Scheme::MastercardDda, &forged_proof).unwrap_err();
     assert!(matches!(error, Error::InvalidProof(_)), "{error}");
-}
-
-#[test]
-fn ca_key_of_other_scheme_is_refused() {
-    let StaleProof { challenge, proof } = StaleProof::of(Scheme::MastercardDda);
-    let visa_keys = CircuitKeys::of(Scheme::VisaFdda);
-    let mastercard_keys = CircuitKeys::of(Scheme::MastercardDda);
-    let mastercard_ca_key = test_ca_key(Scheme::MastercardDda);
-    let visa_ca_key = published_ca_key(Scheme::VisaFdda, OTHER_VISA_CA_KEY_INDEX);
-    let mastercard_card = test_card(challenge, Scheme::MastercardDda);
-
-    for error in [
-        visa_keys.proving_key.prove(challenge, &mastercard_ca_key, &mastercard_card, None).unwrap_err(),
-        visa_keys.verifying_key.verify(issue(), &mastercard_ca_key, proof).unwrap_err(),
-        mastercard_keys.verifying_key.verify(issue(), &visa_ca_key, proof).unwrap_err(),
-    ] {
-        assert!(matches!(error, Error::SchemeMismatch { .. }), "{error}");
-    }
 }
 
 #[test]
@@ -433,7 +377,7 @@ fn tampered_card_cannot_be_proved() {
 
 #[test]
 fn malformed_bytes_are_errors() {
-    let proof = StaleProof::of(Scheme::VisaFdda).proof.to_bytes().unwrap();
+    let proof = stale_proof(Scheme::VisaFdda).to_bytes().unwrap();
     for bytes in [&[][..], &[0; 64], &proof[..100]] {
         assert!(matches!(ProvingKey::from_bytes(bytes), Err(Error::Serialization(_))));
         assert!(matches!(VerifyingKey::from_bytes(bytes), Err(Error::Serialization(_))));
@@ -449,7 +393,7 @@ fn decompression_bomb_is_rejected() {
     const LARGEST_BOMB_BYTE_LEN: usize = 64 * MEBIBYTE;
     const COMPRESSED_BOMB_MAX_BYTE_LEN: usize = 10_000;
 
-    let proof = StaleProof::of(Scheme::VisaFdda).proof.to_bytes().unwrap();
+    let proof = stale_proof(Scheme::VisaFdda).to_bytes().unwrap();
     let header = &proof[..PROVEKIT_HEADER_BYTE_LEN];
     let decode = |compressed: Vec<u8>| Proof::from_bytes(&[header, &compressed].concat());
     let zeros = vec![0; LARGEST_BOMB_BYTE_LEN];

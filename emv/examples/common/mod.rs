@@ -26,7 +26,7 @@ pub(crate) fn prepare(scheme: Scheme) -> emv::Result<(Phone, Verifier)> {
         Phone { proving_key },
         Verifier {
             verifying_key,
-            trusted_ca_keys: mock::trusted_ca_table(scheme),
+            trusted_ca_keys: mock::test_ca_table(),
         },
     ))
 }

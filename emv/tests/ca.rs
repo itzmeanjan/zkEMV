@@ -88,7 +88,7 @@ fn lookup_trusts_every_key_of_the_circuits_width() {
         (Scheme::MastercardDda, MASTERCARD_1984_BIT_KEY_INDEXES),
     ] {
         for index in indexes {
-            assert_eq!(table.lookup(scheme.rid(), index).unwrap().scheme(), scheme, "{index:02X}");
+            assert!(table.lookup(scheme.rid(), index).is_ok(), "{index:02X}");
         }
     }
 }
@@ -108,13 +108,15 @@ fn lookup_refuses_other_widths_and_exponents() {
 }
 
 #[test]
-fn rid_must_be_a_schemes() {
+fn lookup_trusts_every_rid_of_the_table() {
     let amex_key = TestKey {
         rid: AMEX_RID,
         ..TestKey::default()
     };
-    let error = load(&[amex_key.to_json()]).unwrap().lookup(AMEX_RID, TEST_KEY_INDEX).unwrap_err();
-    assert!(matches!(error, Error::UnsupportedRid), "{error}");
+    let table = load(&[amex_key.to_json()]).unwrap();
+    assert!(table.lookup(AMEX_RID, TEST_KEY_INDEX).is_ok());
+    let error = table.lookup(VISA_RID, TEST_KEY_INDEX).unwrap_err();
+    assert!(matches!(error, Error::UntrustedCaKey), "{error}");
 }
 
 #[test]

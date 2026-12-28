@@ -6,7 +6,7 @@ use emv::{CompiledCircuit, Scheme};
 #[path = "../tests/common/mod.rs"]
 mod common;
 use common::{
-    mock::{MockTap, circuit_name, compiled_circuit_json, trusted_ca_table},
+    mock::{MockTap, circuit_name, compiled_circuit_json, test_ca_table},
     session::{issue, receive},
 };
 
@@ -15,7 +15,7 @@ const BYTES_PER_KIBIBYTE: f64 = 1024.0;
 fn prove_verify(criterion: &mut Criterion) {
     for scheme in Scheme::ALL {
         let (proving_key, verifying_key) = CompiledCircuit::from_nargo_json(&compiled_circuit_json(scheme)).unwrap().prepare().unwrap();
-        let ca_table = trusted_ca_table(scheme);
+        let ca_table = test_ca_table();
         let issued = issue();
         let received = receive(&issued);
         let tap = MockTap::of_scheme(&received, scheme);

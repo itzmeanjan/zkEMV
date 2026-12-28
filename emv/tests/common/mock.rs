@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use emv::{CaKey, CaTable, Card, Challenge, DataObject, Received, Scheme, VISA_AMOUNT_AUTHORISED, VISA_CURRENCY_CODE};
 use num_bigint::BigUint;
-use serde_json::{Value, json};
+use serde_json::Value;
 use sha1::{Digest, Sha1};
 
 const RSA_EXPONENT: u8 = 3;
@@ -43,28 +43,16 @@ pub(crate) fn decode_hex(value: &Value) -> Vec<u8> {
     const_hex::decode(value.as_str().unwrap()).unwrap()
 }
 
-fn test_ca_keys() -> Vec<Value> {
-    let table = read_json(&format!("{}/fixtures/test-ca-keys.json", circuits_directory()));
-    table["keys"].as_array().unwrap().clone()
-}
-
-pub(crate) fn test_ca_key_json(scheme: Scheme) -> Value {
-    test_ca_keys().into_iter().find(|key| decode_hex(&key["rid"]) == scheme.rid()).unwrap()
-}
-
-pub(crate) fn ca_table_of(keys: &[Value]) -> CaTable {
-    CaTable::from_json(json!({ "keys": keys }).to_string().as_bytes()).unwrap()
+pub(crate) fn test_ca_keys_json() -> Value {
+    read_json(&format!("{}/fixtures/test-ca-keys.json", circuits_directory()))
 }
 
 pub(crate) fn test_ca_table() -> CaTable {
-    ca_table_of(&test_ca_keys())
-}
-
-pub(crate) fn trusted_ca_table(scheme: Scheme) -> CaTable {
-    ca_table_of(&[test_ca_key_json(scheme)])
+    CaTable::from_json(test_ca_keys_json().to_string().as_bytes()).unwrap()
 }
 
 pub(crate) struct MockTap {
+    pub(crate) scheme: Scheme,
     pub(crate) ca_key: CaKey,
     pub(crate) signed_record_template_values: Vec<Vec<u8>>,
     pub(crate) value_by_tag: HashMap<Vec<u8>, Vec<u8>>,
@@ -90,9 +78,10 @@ impl MockTap {
         alter(&mut value_by_tag);
 
         let rid = decode_hex(&tap_json["selectedAid"])[..RID_BYTE_LEN].try_into().unwrap();
+        let scheme = Scheme::ALL.into_iter().find(|scheme| scheme.rid() == rid).unwrap();
         let ca_key = test_ca_table().lookup(rid, value_by_tag[&CA_PUBKEY_INDEX_TAG[..]][0]).unwrap();
 
-        let terminal_data = match ca_key.scheme() {
+        let terminal_data = match scheme {
             Scheme::VisaFdda => [
                 &challenge.nonce()[..],
                 &VISA_AMOUNT_AUTHORISED,
@@ -106,6 +95,7 @@ impl MockTap {
         *signed_dynamic_app_data = resign(&tap_json["testIccKey"], signed_dynamic_app_data, &terminal_data);
 
         Self {
+            scheme,
             ca_key,
             signed_record_template_values: signed_record_template_values(&tap_json),
             value_by_tag,
@@ -113,7 +103,7 @@ impl MockTap {
     }
 
     pub(crate) fn card(&self) -> emv::Result<Card> {
-        Card::new(self.ca_key.scheme(), &self.signed_record_template_values, |object| {
+        Card::new(self.scheme, &self.signed_record_template_values, |object| {
             self.value_by_tag.get(object.tag()).cloned()
         })
     }
