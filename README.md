@@ -196,6 +196,11 @@ The verifier learns:
 The phone on which the user tapped their card sees the PAN, the expiry dates, all certificates and the card-specific ICC public key.
 None of those need to be sent to the verifier.
 
+The verifier sets the current month in the challenge, and the proof shows that both certificates are valid in that month.
+If the verifier could choose any month, it could find the expiry month of a card by checking for which months a proof arrives.
+Hence, the prover refuses a challenge whose month is not its own current month.
+Both sides must take the current month in UTC.
+
 ### Why can't the verifier accept a card's certificates as proof that it is genuine?
 
 An EMV card carries two certificates: the issuer certificate and the ICC certificate.
