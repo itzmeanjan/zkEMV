@@ -33,7 +33,8 @@ impl OdaMethod {
 
     const fn card_fields(self) -> &'static [&'static str] {
         match self {
-            Self::Cda | Self::Dda => &["certificates", "signed_dynamic_app_data"],
+            Self::Cda => &["certificates", "signed_dynamic_app_data", "transaction_data"],
+            Self::Dda => &["certificates", "signed_dynamic_app_data"],
             Self::Fdda => &["certificates", "signed_dynamic_app_data", "card_auth_related_data"],
         }
     }

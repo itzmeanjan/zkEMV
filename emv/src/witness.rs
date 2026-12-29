@@ -55,22 +55,25 @@ impl<'abi> PublicInputs<'abi> {
         let card_type = CircuitType::of_card(self.abi).ok_or_else(|| self.unknown_circuit())?;
         let certificates = ("certificates", self.certificates(card_type, card.certificates())?);
         let signed_dynamic_app_data = ("signed_dynamic_app_data", card.signed_dynamic_app_data().into());
+        let bounded_field = |field_name, bytes| {
+            let capacity = card_type
+                .field(field_name)
+                .and_then(CircuitType::bounded_vec_capacity)
+                .ok_or_else(|| self.unknown_circuit())?;
+            Ok::<_, Error>((field_name, CircuitValue::bounded_vec(bytes, capacity)?))
+        };
         let card = match card.oda_data() {
-            OdaData::Fdda { card_auth_related_data } => {
-                let capacity = card_type
-                    .field("card_auth_related_data")
-                    .and_then(CircuitType::bounded_vec_capacity)
-                    .ok_or_else(|| self.unknown_circuit())?;
-                CircuitValue::record([
-                    certificates,
-                    signed_dynamic_app_data,
-                    (
-                        "card_auth_related_data",
-                        CircuitValue::bounded_vec(card_auth_related_data.as_bytes(), capacity)?,
-                    ),
-                ])
-            }
-            OdaData::Cda | OdaData::Dda => CircuitValue::record([certificates, signed_dynamic_app_data]),
+            OdaData::Cda { transaction_data } => CircuitValue::record([
+                certificates,
+                signed_dynamic_app_data,
+                bounded_field("transaction_data", transaction_data.as_bytes())?,
+            ]),
+            OdaData::Dda => CircuitValue::record([certificates, signed_dynamic_app_data]),
+            OdaData::Fdda { card_auth_related_data } => CircuitValue::record([
+                certificates,
+                signed_dynamic_app_data,
+                bounded_field("card_auth_related_data", card_auth_related_data.as_bytes())?,
+            ]),
         };
         self.values.insert("card".to_owned(), card.0);
         self.values.insert("bin_membership".to_owned(), CircuitValue::from(bin_membership).0);

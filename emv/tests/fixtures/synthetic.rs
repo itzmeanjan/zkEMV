@@ -1,6 +1,6 @@
 use std::{iter, path::Path};
 
-use emv::{FDDA_AMOUNT_AUTHORISED, FDDA_CURRENCY_CODE, OdaMethod};
+use emv::{AMOUNT_AUTHORISED, CURRENCY_CODE, OdaMethod};
 use serde::Serialize;
 use sha1::{Digest, Sha1};
 
@@ -201,8 +201,8 @@ impl SyntheticTap {
         let terminal = Terminal {
             ttq: [0x36, 0x00, 0x40, 0x00],
             country_code: [0x08, 0x40],
-            currency_code: FDDA_CURRENCY_CODE,
-            amount_authorised: FDDA_AMOUNT_AUTHORISED,
+            currency_code: CURRENCY_CODE,
+            amount_authorised: AMOUNT_AUTHORISED,
             nonce: random_bytes(rng, NONCE_BYTE_LEN),
         };
         let dynamic_data = DynamicData::generate(profile, &terminal, rng);

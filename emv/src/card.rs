@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::{CircuitParameters, Error, OdaMethod, Result, layout::RSA_EXPONENT};
+use crate::{CircuitParameters, Error, OdaMethod, Result, TransactionData, layout::RSA_EXPONENT};
 
 const FDDA_VERSION: u8 = 0x01;
 const CARD_AUTH_RELATED_DATA_MIN_BYTE_LEN: usize = 5;
@@ -60,6 +60,22 @@ impl fmt::Display for DataObject {
     }
 }
 
+pub enum OdaExchange {
+    Cda(TransactionData),
+    Dda,
+    Fdda,
+}
+
+impl OdaExchange {
+    const fn oda_method(&self) -> OdaMethod {
+        match self {
+            Self::Cda(_) => OdaMethod::Cda,
+            Self::Dda => OdaMethod::Dda,
+            Self::Fdda => OdaMethod::Fdda,
+        }
+    }
+}
+
 pub struct Card {
     circuit_parameters: CircuitParameters,
     certificates: Certificates,
@@ -68,12 +84,13 @@ pub struct Card {
 }
 
 impl Card {
-    pub fn new(oda_method: OdaMethod, signed_record_template_values: &[Vec<u8>], read_object: impl FnMut(DataObject) -> Option<Vec<u8>>) -> Result<Self> {
+    pub fn new(oda_exchange: OdaExchange, signed_record_template_values: &[Vec<u8>], read_object: impl FnMut(DataObject) -> Option<Vec<u8>>) -> Result<Self> {
         let mut objects = ObjectReader { read_object };
         let issuer_pubkey_cert = objects.required(DataObject::IssuerPublicKeyCertificate)?;
         let icc_pubkey_cert = objects.required(DataObject::IccPublicKeyCertificate)?;
         let signed_dynamic_app_data = objects.required(DataObject::SignedDynamicApplicationData)?;
-        let circuit_parameters = CircuitParameters::from_card_signatures(oda_method, &issuer_pubkey_cert, &icc_pubkey_cert, &signed_dynamic_app_data);
+        let circuit_parameters =
+            CircuitParameters::from_card_signatures(oda_exchange.oda_method(), &issuer_pubkey_cert, &icc_pubkey_cert, &signed_dynamic_app_data);
 
         objects.expect_supported_exponent(DataObject::IssuerPublicKeyExponent)?;
         objects.expect_supported_exponent(DataObject::IccPublicKeyExponent)?;
@@ -87,10 +104,10 @@ impl Card {
                 static_data_to_authenticate: objects.static_data_to_authenticate(signed_record_template_values)?,
             },
             signed_dynamic_app_data,
-            oda_data: match oda_method {
-                OdaMethod::Cda => OdaData::Cda,
-                OdaMethod::Dda => OdaData::Dda,
-                OdaMethod::Fdda => OdaData::Fdda {
+            oda_data: match oda_exchange {
+                OdaExchange::Cda(transaction_data) => OdaData::Cda { transaction_data },
+                OdaExchange::Dda => OdaData::Dda,
+                OdaExchange::Fdda => OdaData::Fdda {
                     card_auth_related_data: CardAuthRelatedData::new(objects.required(DataObject::CardAuthenticationRelatedData)?)?,
                 },
             },
@@ -116,7 +133,7 @@ impl Card {
 }
 
 pub(crate) enum OdaData {
-    Cda,
+    Cda { transaction_data: TransactionData },
     Dda,
     Fdda { card_auth_related_data: CardAuthRelatedData },
 }
