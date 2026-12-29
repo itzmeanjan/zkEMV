@@ -8,4 +8,4 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 emv = { path = "../../emv" }
-dda = { path = "../../dda" }
+fdda = { path = "../../fdda" }

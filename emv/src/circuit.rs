@@ -27,7 +27,7 @@ impl OdaMethod {
         match self {
             Self::Cda => "cda::Card",
             Self::Dda => "dda::Card",
-            Self::Fdda => "Card",
+            Self::Fdda => "fdda::Card",
         }
     }
 
