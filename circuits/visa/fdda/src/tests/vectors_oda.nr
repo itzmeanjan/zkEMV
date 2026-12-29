@@ -25,7 +25,7 @@ pub global TRUST_ANCHORS: TrustAnchors = TrustAnchors {
         0xba6828d4394fbf482f438c43cdac23,
         0xce62deaea97e0e01,
     ],
-    bin_root: 0x11c1477cc885ff6570fb6bcf2387db47fa5031a31dbd303496b664779d06b8f6,
+    bin_root: 0xc38f6665581babdc1150d560815d0f5b173286e507b983c0dc108ee72b5b6b8,
 };
 
 pub global CHALLENGE: Challenge =
@@ -66,7 +66,7 @@ pub global BIN_MEMBERSHIP: BinMembership = BinMembership {
     commercial: false,
     slot: 0x2,
     siblings: [
-        0x0,
+        0x2017e4e8d449827fe8d43a4040,
         0x101cdaa56d2feb632367a38d8343a3d6011b89d45bd166b1376ee9da5359f8d1,
         0xe34ac2c09f45a503d2908bcb12f1cbae5fa4065759c88d501c097506a8b2290,
         0x21f9172d72fdcdafc312eee05cf5092980dda821da5b760a9fb8dbdf607c8a20,

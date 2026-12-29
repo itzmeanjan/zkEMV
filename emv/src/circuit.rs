@@ -15,27 +15,36 @@ const CARD_PARAMETER: &str = "card";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum OdaMethod {
+    Cda,
     Dda,
     Fdda,
 }
 
 impl OdaMethod {
-    const ALL: [Self; 2] = [Self::Dda, Self::Fdda];
+    const ALL: [Self; 3] = [Self::Cda, Self::Dda, Self::Fdda];
+
+    const fn card_type_path(self) -> &'static str {
+        match self {
+            Self::Cda => "cda::Card",
+            Self::Dda => "dda::Card",
+            Self::Fdda => "Card",
+        }
+    }
 
     const fn card_fields(self) -> &'static [&'static str] {
         match self {
-            Self::Dda => &["certificates", "signed_dynamic_app_data"],
+            Self::Cda | Self::Dda => &["certificates", "signed_dynamic_app_data"],
             Self::Fdda => &["certificates", "signed_dynamic_app_data", "card_auth_related_data"],
         }
     }
 
     fn from_card_type(card_type: CircuitType<'_>) -> Option<Self> {
-        let AbiType::Struct { fields, .. } = card_type.0 else {
+        let AbiType::Struct { path, fields } = card_type.0 else {
             return None;
         };
         Self::ALL.into_iter().find(|method| {
             let field_names = fields.iter().map(|(name, _)| name.as_str());
-            field_names.eq(method.card_fields().iter().copied())
+            path == method.card_type_path() && field_names.eq(method.card_fields().iter().copied())
         })
     }
 }

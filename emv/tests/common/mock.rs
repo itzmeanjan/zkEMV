@@ -27,15 +27,17 @@ pub(crate) fn circuits_directory() -> String {
 pub(crate) enum TestCircuit {
     VisaFdda,
     MastercardDda,
+    MastercardCda,
 }
 
 impl TestCircuit {
-    pub(crate) const ALL: [Self; 2] = [Self::VisaFdda, Self::MastercardDda];
+    pub(crate) const ALL: [Self; 3] = [Self::VisaFdda, Self::MastercardDda, Self::MastercardCda];
 
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::VisaFdda => "visa_fdda",
             Self::MastercardDda => "mastercard_dda",
+            Self::MastercardCda => "mastercard_cda",
         }
     }
 
@@ -43,13 +45,14 @@ impl TestCircuit {
         match self {
             Self::VisaFdda => OdaMethod::Fdda,
             Self::MastercardDda => OdaMethod::Dda,
+            Self::MastercardCda => OdaMethod::Cda,
         }
     }
 
     pub(crate) const fn rid(self) -> [u8; RID_BYTE_LEN] {
         match self {
             Self::VisaFdda => [0xA0, 0x00, 0x00, 0x00, 0x03],
-            Self::MastercardDda => [0xA0, 0x00, 0x00, 0x00, 0x04],
+            Self::MastercardDda | Self::MastercardCda => [0xA0, 0x00, 0x00, 0x00, 0x04],
         }
     }
 }
@@ -102,7 +105,8 @@ impl MockTap {
         alter(&mut value_by_tag);
 
         let rid = decode_hex(&tap_json["selectedAid"])[..RID_BYTE_LEN].try_into().unwrap();
-        let circuit = TestCircuit::ALL.into_iter().find(|circuit| circuit.rid() == rid).unwrap();
+        let circuit = TestCircuit::ALL.into_iter().find(|circuit| fixture.starts_with(circuit.name())).unwrap();
+        assert_eq!(rid, circuit.rid());
         let ca_key = test_ca_table().lookup(rid, value_by_tag[&CA_PUBKEY_INDEX_TAG[..]][0]).unwrap();
 
         let terminal_data = match circuit.oda_method() {
@@ -113,7 +117,7 @@ impl MockTap {
                 &value_by_tag[DataObject::CardAuthenticationRelatedData.tag()],
             ]
             .concat(),
-            OdaMethod::Dda => challenge.nonce().to_vec(),
+            OdaMethod::Cda | OdaMethod::Dda => challenge.nonce().to_vec(),
         };
         let signed_dynamic_app_data = value_by_tag.get_mut(DataObject::SignedDynamicApplicationData.tag()).unwrap();
         *signed_dynamic_app_data = resign(&tap_json["testIccKey"], signed_dynamic_app_data, &terminal_data);

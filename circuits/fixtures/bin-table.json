@@ -7,7 +7,7 @@
     "prefix_digits": 12,
     "leaf": "low + high·2^40 + country·2^80 + type·2^90 + brand·2^92 + commercial·2^100 + 2^101; 0 if empty. type: credit 1, debit 2, prepaid 3.",
     "node": "Poseidon2 (noir-lang/poseidon v0.3.0, t = 4) of the left and right child.",
-    "root": "11c1477cc885ff6570fb6bcf2387db47fa5031a31dbd303496b664779d06b8f6"
+    "root": "0c38f6665581babdc1150d560815d0f5b173286e507b983c0dc108ee72b5b6b8"
   },
   "brands": [
     "MASTERCARD",
@@ -39,6 +39,15 @@
       "country": 997,
       "type": "debit",
       "brand": "VISA",
+      "commercial": false
+    },
+    {
+      "slot": 3,
+      "low": 999993000000,
+      "high": 999993999999,
+      "country": 996,
+      "type": "credit",
+      "brand": "MASTERCARD",
       "commercial": false
     }
   ]

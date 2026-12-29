@@ -70,7 +70,7 @@ impl<'abi> PublicInputs<'abi> {
                     ),
                 ])
             }
-            OdaData::Dda => CircuitValue::record([certificates, signed_dynamic_app_data]),
+            OdaData::Cda | OdaData::Dda => CircuitValue::record([certificates, signed_dynamic_app_data]),
         };
         self.values.insert("card".to_owned(), card.0);
         self.values.insert("bin_membership".to_owned(), CircuitValue::from(bin_membership).0);

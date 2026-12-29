@@ -79,6 +79,17 @@ global SDAD_HASH_ALG_OFFSET: u32 = FIELDS_OFFSET;
 global DYNAMIC_DATA_BYTE_LEN_OFFSET: u32 = SDAD_HASH_ALG_OFFSET + ALGORITHM_ID_BYTE_LEN;
 global DYNAMIC_DATA_OFFSET: u32 = DYNAMIC_DATA_BYTE_LEN_OFFSET + LENGTH_FIELD_BYTE_LEN;
 
+/// EMV Book 2 table 19.
+global ICC_DYNAMIC_NUMBER_BYTE_LEN_OFFSET: u32 = DYNAMIC_DATA_OFFSET;
+global ICC_DYNAMIC_NUMBER_MIN_BYTE_LEN: u32 = 2;
+global ICC_DYNAMIC_NUMBER_MAX_BYTE_LEN: u32 = 8;
+global CRYPTOGRAM_INFORMATION_DATA_BYTE_LEN: u32 = 1;
+global APPLICATION_CRYPTOGRAM_BYTE_LEN: u32 = 8;
+global CDA_DYNAMIC_DATA_OVERHEAD_BYTE_LEN: u32 = LENGTH_FIELD_BYTE_LEN
+    + CRYPTOGRAM_INFORMATION_DATA_BYTE_LEN
+    + APPLICATION_CRYPTOGRAM_BYTE_LEN
+    + HASH_BYTE_LEN;
+
 pub fn issuer_pubkey_remainder_byte_len(issuer_pubkey_byte_len: u32) -> u32 {
     remainder_byte_len(issuer_pubkey_byte_len, ISSUER_CERT_KEY_SPACE_BYTE_LEN)
 }
@@ -110,6 +121,21 @@ fn assert_hash<let L: u32>(m: [u8; L], digest: [Field; HASH_WORD_COUNT]) {
         let word: [u8; HASH_WORD_BYTE_LEN] = bytes::read(embedded, HASH_WORD_BYTE_LEN * k);
         assert_eq(bytes::be_bytes_to_field(word), digest[k], "recovered hash mismatch");
     }
+}
+
+/// Book 2 section 6.6.2, step 5. Data can follow the fields of table 19: Book C-2 tables 6.4 to 6.7.
+pub fn assert_cda_dynamic_data<let L: u32>(m: [u8; L]) {
+    let icc_dynamic_number_byte_len = m[ICC_DYNAMIC_NUMBER_BYTE_LEN_OFFSET] as u32;
+    assert(
+        (icc_dynamic_number_byte_len >= ICC_DYNAMIC_NUMBER_MIN_BYTE_LEN)
+            & (icc_dynamic_number_byte_len <= ICC_DYNAMIC_NUMBER_MAX_BYTE_LEN),
+        "ICC dynamic number is not 2 to 8 bytes",
+    );
+    assert(
+        m[DYNAMIC_DATA_BYTE_LEN_OFFSET] as u32
+            >= CDA_DYNAMIC_DATA_OVERHEAD_BYTE_LEN + icc_dynamic_number_byte_len,
+        "ICC dynamic data is too short for CDA",
+    );
 }
 
 fn hashed_body<let L: u32>(m: [u8; L]) -> [u8; L - HEADER_BYTE_LEN - HASH_AND_TRAILER_BYTE_LEN] {
@@ -297,6 +323,11 @@ impl<let K: u32> IccKey<K> {
 }
 
 impl<let K: u32> SdadRecoveredData<K> {
+    pub fn with_application_cryptogram(self) -> Self {
+        assert_cda_dynamic_data(self.bytes);
+        self
+    }
+
     /// Book 2 section 6.5.2, table 17.
     pub fn verify_dynamic_signature<let F: u32, let T: u32, let V: u32>(
         self,

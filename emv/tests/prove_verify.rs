@@ -1,4 +1,4 @@
-use std::sync::OnceLock;
+use std::{collections::HashSet, sync::OnceLock};
 
 use emv::{
     BinTable, BrandCode, CaKey, CaTable, Card, CardType, Challenge, CompiledCircuit, Context, CountryCode, DataObject, DisclosedAttributes, Error, Issued,
@@ -36,22 +36,25 @@ const CIRCUIT_OUTPUT_COUNT: usize = 5;
 const STATIC_DATA_MAX_BYTE_LEN: usize = 256;
 
 struct PerCircuit<Value> {
-    visa: OnceLock<Value>,
-    mastercard: OnceLock<Value>,
+    visa_fdda: OnceLock<Value>,
+    mastercard_dda: OnceLock<Value>,
+    mastercard_cda: OnceLock<Value>,
 }
 
 impl<Value> PerCircuit<Value> {
     const fn new() -> Self {
         Self {
-            visa: OnceLock::new(),
-            mastercard: OnceLock::new(),
+            visa_fdda: OnceLock::new(),
+            mastercard_dda: OnceLock::new(),
+            mastercard_cda: OnceLock::new(),
         }
     }
 
     fn get_or_init(&self, circuit: TestCircuit, init: impl FnOnce() -> Value) -> &Value {
         match circuit {
-            TestCircuit::VisaFdda => &self.visa,
-            TestCircuit::MastercardDda => &self.mastercard,
+            TestCircuit::VisaFdda => &self.visa_fdda,
+            TestCircuit::MastercardDda => &self.mastercard_dda,
+            TestCircuit::MastercardCda => &self.mastercard_cda,
         }
         .get_or_init(init)
     }
@@ -367,7 +370,8 @@ fn circuit_id_is_the_same_for_each_preparation_and_different_for_each_circuit() 
         assert_eq!(stale_proof(circuit).circuit_id(), proving_key.circuit_id());
         proving_key.circuit_id()
     });
-    assert_ne!(circuit_ids[0], circuit_ids[1]);
+    let distinct_circuit_ids: HashSet<_> = circuit_ids.into_iter().collect();
+    assert_eq!(distinct_circuit_ids.len(), TestCircuit::ALL.len());
 }
 
 #[test]
@@ -482,6 +486,25 @@ fn card_of_another_circuit_is_refused() {
 }
 
 #[test]
+fn cda_and_dda_cards_need_different_circuits() {
+    let challenge = receive(&issue());
+    for (circuit, card_circuit) in [
+        (TestCircuit::MastercardDda, TestCircuit::MastercardCda),
+        (TestCircuit::MastercardCda, TestCircuit::MastercardDda),
+    ] {
+        let card = test_card(&challenge, card_circuit);
+        let error = CircuitKeys::of(circuit)
+            .proving_key
+            .prove(&challenge, &test_ca_key(circuit), &card, None)
+            .unwrap_err();
+        assert!(
+            matches!(error, Error::UnsupportedCard(needed) if needed == card.circuit_parameters()),
+            "{circuit:?}: {error}"
+        );
+    }
+}
+
+#[test]
 fn tampered_card_cannot_be_proved() {
     let challenge = receive(&issue());
     let mut tap = MockTap::of_circuit(&challenge, TestCircuit::VisaFdda);
@@ -562,6 +585,7 @@ fn missing_data_objects_do_not_make_a_card() {
     for (circuit, objects) in [
         (TestCircuit::VisaFdda, objects_of_any_card.to_vec()),
         (TestCircuit::MastercardDda, [&objects_of_any_card[..], &objects_of_mastercard].concat()),
+        (TestCircuit::MastercardCda, [&objects_of_any_card[..], &objects_of_mastercard].concat()),
     ] {
         for object in objects {
             let mut tap = MockTap::of_circuit(&challenge, circuit);
@@ -609,7 +633,11 @@ fn card_with_other_key_lengths_is_refused() {
 #[test]
 fn circuit_parameters_are_read_from_the_circuit_and_from_the_card() {
     let challenge = receive(&issue());
-    for (circuit, issuer_pubkey_byte_len, icc_pubkey_byte_len) in [(TestCircuit::VisaFdda, 176, 128), (TestCircuit::MastercardDda, 240, 144)] {
+    for (circuit, issuer_pubkey_byte_len, icc_pubkey_byte_len) in [
+        (TestCircuit::VisaFdda, 176, 128),
+        (TestCircuit::MastercardDda, 240, 144),
+        (TestCircuit::MastercardCda, 240, 144),
+    ] {
         let parameters = CircuitKeys::of(circuit).proving_key.circuit_parameters();
         assert_eq!(parameters.oda_method(), circuit.oda_method());
         assert_eq!(parameters.ca_pubkey_byte_len(), 248);
@@ -698,6 +726,16 @@ fn bin_attributes_are_disclosed() {
                 card_type: Some(CardType::Prepaid),
                 brand_code: BrandCode::from_u8(1),
                 commercial: Some(true),
+            },
+            "MASTERCARD",
+        ),
+        (
+            TestCircuit::MastercardCda,
+            DisclosedAttributes {
+                numeric_country_code: CountryCode::from_u16(996),
+                card_type: Some(CardType::Credit),
+                brand_code: BrandCode::from_u8(1),
+                commercial: Some(false),
             },
             "MASTERCARD",
         ),
