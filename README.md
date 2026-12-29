@@ -88,9 +88,6 @@ It does not check the cryptogram information data or the hash of the transaction
 | `mastercard_dda` | `circuits/mastercard/dda` | `dda` | Mastercard DDA | 1984 / 1920 / 1152 | `9F37` |
 | `mastercard_cda` | `circuits/mastercard/cda` | `cda` | Mastercard CDA | 1984 / 1920 / 1152 | `9F37` |
 
-`mastercard_cda` is tested only with synthetic data.
-Its key widths are provisional until a tap of a real card confirms them.
-
 The `emv` crate describes a circuit by its ODA method and its key widths, not by the card network.
 Cards of one network can need different circuits.
 A new circuit for DDA, fDDA or CDA with other issuer or ICC key widths needs no change in the crate.
@@ -153,6 +150,9 @@ visa_fdda
 mastercard_dda
   TOTAL CONSTRAINTS:      93,103  (2^16.51)
   TOTAL WITNESSES:       161,844  (2^17.30)
+mastercard_cda
+  TOTAL CONSTRAINTS:      93,124  (2^16.51)
+  TOTAL WITNESSES:       161,874  (2^17.30)
 ```
 
 The benchmarks prove and verify each circuit's synthetic card tap data.
@@ -161,10 +161,12 @@ Keep the device's screen on for the whole run, with the screen off, Android thro
 
 | Environment | Circuit | Prove | Verify | Proof size |
 | --- | --- | --- | --- | --- |
-| Ubuntu 26.10 on Intel Core i7-1260P with 16 threads and 15GB RAM | `visa_fdda` | 817 ms | 84 ms | 635.7 KiB |
-| Ubuntu 26.10 on Intel Core i7-1260P with 16 threads and 15GB RAM | `mastercard_dda` | 816 ms | 86 ms | 635.3 KiB |
-| Android 17 on Samsung Galaxy S25 Ultra (Snapdragon 8 Elite) with 8 cores and 12GB RAM | `visa_fdda` | 590 ms | 90 ms | 633.2 KiB |
-| Android 17 on Samsung Galaxy S25 Ultra (Snapdragon 8 Elite) with 8 cores and 12GB RAM | `mastercard_dda` | 702 ms | 97 ms | 637.6 KiB |
+| Ubuntu 26.10 on Intel Core i7-1260P with 16 threads and 15GB RAM | `visa_fdda` | 859 ms | 110 ms | 636.6 KiB |
+| Ubuntu 26.10 on Intel Core i7-1260P with 16 threads and 15GB RAM | `mastercard_dda` | 831 ms | 111 ms | 639.0 KiB |
+| Ubuntu 26.10 on Intel Core i7-1260P with 16 threads and 15GB RAM | `mastercard_cda` | 846 ms | 108 ms | 635.2 KiB |
+| Android 17 on Samsung Galaxy S25 Ultra (Snapdragon 8 Elite) with 8 cores and 12GB RAM | `visa_fdda` | 591 ms | 107 ms | 637.1 KiB |
+| Android 17 on Samsung Galaxy S25 Ultra (Snapdragon 8 Elite) with 8 cores and 12GB RAM | `mastercard_dda` | 643 ms | 110 ms | 635.8 KiB |
+| Android 17 on Samsung Galaxy S25 Ultra (Snapdragon 8 Elite) with 8 cores and 12GB RAM | `mastercard_cda` | 701 ms | 113 ms | 636.3 KiB |
 
 > [!IMPORTANT]
 > None of the devices were connected to direct power during the benchmark experiments.

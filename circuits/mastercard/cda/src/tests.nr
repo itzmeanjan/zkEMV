@@ -1,4 +1,4 @@
-//! End-to-end tests on synthetic Mastercard CDA data, not yet compared with a tap from a real card.
+//! End-to-end tests on synthetic Mastercard CDA data.
 
 mod vectors;
 
