@@ -347,11 +347,6 @@ impl<let K: u32> IccKey<K> {
 }
 
 impl<let K: u32> SdadRecoveredData<K> {
-    pub fn with_application_cryptogram(self) -> Self {
-        assert_cda_dynamic_data(self.bytes);
-        self
-    }
-
     pub fn verify_transaction_data<let T: u32>(self, transaction_data: BoundedVec<u8, T>) -> Self {
         assert_cda_dynamic_data(self.bytes);
         assert_transaction_data_hash(self.bytes, transaction_data);

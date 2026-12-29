@@ -29,12 +29,15 @@ const ICC_DYNAMIC_NUMBER_BYTE_LEN: usize = 8;
 const ARQC_CRYPTOGRAM_INFORMATION: u8 = 0x80;
 const APPLICATION_CRYPTOGRAM_BYTE_LEN: usize = 8;
 const ISSUER_APPLICATION_DATA_BYTE_LEN: usize = 18;
+const ISSUER_APPLICATION_DATA_MAX_BYTE_LEN: usize = 32;
 const FDDA_VERSION: u8 = 0x01;
 const CARD_RANDOM_BYTE_LEN: usize = 4;
 const CARD_TRANSACTION_QUALIFIERS_BYTE_LEN: usize = 2;
 const VISA_PDOL: &str = "9F66049F02069F03069F1A0295055F2A029A039C019F3704";
 
 const TRANSACTION_DATE: [u8; 3] = [0x26, 0x09, 0x01];
+const ONE_CENT: [u8; AMOUNT_AUTHORISED_BYTE_LEN] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x01];
+const US_DOLLAR: [u8; 2] = [0x08, 0x40];
 const PURCHASE_TRANSACTION_TYPE: u8 = 0x00;
 const ATTENDED_OFFLINE_WITH_ONLINE_CAPABILITY: u8 = 0x22;
 const NO_CVM_PERFORMED: [u8; 3] = [0x1F, 0x03, 0x00];
@@ -67,7 +70,7 @@ struct AflEntry {
     oda_records: u8,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Terminal {
     ttq: [u8; 4],
@@ -100,6 +103,10 @@ impl Terminal {
             entries = rest;
         }
         requested_data
+    }
+
+    fn mastercard_cdol1_data(&self) -> Vec<u8> {
+        self.data_requested_by(&const_hex::decode(MASTERCARD_CONTACTLESS_CDOL1).unwrap())
     }
 }
 
@@ -155,7 +162,8 @@ pub(crate) struct SyntheticTap {
     pan: String,
     icc_modulus: Vec<u8>,
     static_data: Vec<u8>,
-    fdda_length_bounds: Vec<FddaLengthBound>,
+    transaction_data: Vec<u8>,
+    signed_variants: Vec<SignedVariant>,
     dda_signature_of_cda_card: Option<Vec<u8>>,
 }
 
@@ -223,15 +231,12 @@ impl SyntheticTap {
             .as_ref()
             .map(|application_cryptogram| application_cryptogram.generate_ac_exchange(&signed_dynamic_app_data));
 
-        let fdda_length_bounds = match profile.oda_method {
-            OdaMethod::Fdda => [
-                ("SHORTEST", CARD_AUTH_RELATED_DATA_MIN_BYTE_LEN),
-                ("LONGEST", CARD_AUTH_RELATED_DATA_MAX_BYTE_LEN),
-            ]
-            .map(|(name, byte_len)| FddaLengthBound::new(name, byte_len, &dynamic_data.card_auth_related_data, sign))
-            .into(),
-            OdaMethod::Cda | OdaMethod::Dda => Vec::new(),
-        };
+        let transaction_data = dynamic_data
+            .application_cryptogram
+            .as_ref()
+            .map_or_else(Vec::new, ApplicationCryptogram::transaction_data);
+
+        let signed_variants = dynamic_data.signed_variants(profile, &terminal, &icc_key);
         let dda_signature_of_cda_card = match profile.oda_method {
             OdaMethod::Cda => Some(
                 dynamic_data
@@ -262,7 +267,8 @@ impl SyntheticTap {
             pan,
             icc_modulus: icc_key.modulus(),
             static_data,
-            fdda_length_bounds,
+            transaction_data,
+            signed_variants,
             dda_signature_of_cda_card,
         }
     }
@@ -287,8 +293,12 @@ impl SyntheticTap {
         &self.static_data
     }
 
-    pub(crate) fn fdda_length_bounds(&self) -> &[FddaLengthBound] {
-        &self.fdda_length_bounds
+    pub(crate) fn transaction_data(&self) -> &[u8] {
+        &self.transaction_data
+    }
+
+    pub(crate) fn signed_variants(&self) -> &[SignedVariant] {
+        &self.signed_variants
     }
 
     pub(crate) fn dda_signature_of_cda_card(&self) -> Option<&[u8]> {
@@ -305,20 +315,22 @@ impl SyntheticTap {
     }
 }
 
-pub(crate) struct FddaLengthBound {
+pub(crate) struct SignedVariant {
     pub(crate) name: &'static str,
-    pub(crate) card_auth_related_data: Vec<u8>,
+    pub(crate) signed_data_name: &'static str,
+    pub(crate) signed_data: Vec<u8>,
     pub(crate) signed_dynamic_app_data: Vec<u8>,
 }
 
-impl FddaLengthBound {
-    fn new(name: &'static str, byte_len: usize, card_auth_related_data: &[u8], sign: impl Fn(&[u8]) -> Vec<u8>) -> Self {
+impl SignedVariant {
+    fn of_card_auth_related_data(name: &'static str, byte_len: usize, card_auth_related_data: &[u8], sign: impl Fn(&[u8]) -> Vec<u8>) -> Self {
         let mut resized = card_auth_related_data.to_vec();
         resized.resize(byte_len, PAD_BYTE);
         Self {
             name,
+            signed_data_name: "CARD_AUTH_RELATED_DATA",
             signed_dynamic_app_data: sign(&resized),
-            card_auth_related_data: resized,
+            signed_data: resized,
         }
     }
 }
@@ -404,6 +416,7 @@ impl CertificateContents<'_> {
     }
 }
 
+#[derive(Clone)]
 struct DynamicData {
     card_dynamic_number: Vec<u8>,
     application_cryptogram: Option<ApplicationCryptogram>,
@@ -411,20 +424,23 @@ struct DynamicData {
     card_auth_related_data: Vec<u8>,
 }
 
+#[derive(Clone)]
 struct ApplicationCryptogram {
+    pdol_data: Vec<u8>,
     cdol1_data: Vec<u8>,
     transaction_counter: Vec<u8>,
     cryptogram: Vec<u8>,
-    issuer_application_data: Vec<u8>,
+    issuer_application_data: Option<Vec<u8>>,
 }
 
 impl ApplicationCryptogram {
     fn generate(terminal: &Terminal, rng: &mut Rng) -> Self {
         Self {
-            cdol1_data: terminal.data_requested_by(&const_hex::decode(MASTERCARD_CONTACTLESS_CDOL1).unwrap()),
+            pdol_data: Vec::new(),
+            cdol1_data: terminal.mastercard_cdol1_data(),
             transaction_counter: random_bytes(rng, TRANSACTION_COUNTER_BYTE_LEN),
             cryptogram: random_bytes(rng, APPLICATION_CRYPTOGRAM_BYTE_LEN),
-            issuer_application_data: random_bytes(rng, ISSUER_APPLICATION_DATA_BYTE_LEN),
+            issuer_application_data: Some(random_bytes(rng, ISSUER_APPLICATION_DATA_BYTE_LEN)),
         }
     }
 
@@ -437,11 +453,19 @@ impl ApplicationCryptogram {
     }
 
     fn response_after_signature(&self) -> Vec<u8> {
-        ber_tlv(&[0x9F, 0x10], &self.issuer_application_data)
+        self.issuer_application_data
+            .as_ref()
+            .map_or_else(Vec::new, |issuer_application_data| ber_tlv(&[0x9F, 0x10], issuer_application_data))
     }
 
     fn transaction_data(&self) -> Vec<u8> {
-        [&self.cdol1_data[..], &self.response_before_signature(), &self.response_after_signature()].concat()
+        [
+            &self.pdol_data[..],
+            &self.cdol1_data,
+            &self.response_before_signature(),
+            &self.response_after_signature(),
+        ]
+        .concat()
     }
 
     fn signed_bytes(&self) -> Vec<u8> {
@@ -496,11 +520,78 @@ impl DynamicData {
 
     fn without_application_cryptogram(&self) -> Self {
         Self {
-            card_dynamic_number: self.card_dynamic_number.clone(),
             application_cryptogram: None,
-            terminal_data: self.terminal_data.clone(),
-            card_auth_related_data: self.card_auth_related_data.clone(),
+            ..self.clone()
         }
+    }
+
+    fn signed_variants(&self, profile: &CardProfile, terminal: &Terminal, icc_key: &RsaKey) -> Vec<SignedVariant> {
+        match profile.oda_method {
+            OdaMethod::Fdda => [
+                ("SHORTEST", CARD_AUTH_RELATED_DATA_MIN_BYTE_LEN),
+                ("LONGEST", CARD_AUTH_RELATED_DATA_MAX_BYTE_LEN),
+            ]
+            .map(|(name, byte_len)| {
+                SignedVariant::of_card_auth_related_data(name, byte_len, &self.card_auth_related_data, |card_auth_related_data| {
+                    self.sign(icc_key, profile.dynamic_signature_format, card_auth_related_data)
+                })
+            })
+            .into(),
+            OdaMethod::Cda => self
+                .altered_application_cryptograms(terminal)
+                .map(|(name, altered)| SignedVariant {
+                    name,
+                    signed_data_name: "TRANSACTION_DATA",
+                    signed_data: altered.transaction_data(),
+                    signed_dynamic_app_data: Self {
+                        application_cryptogram: Some(altered),
+                        ..self.clone()
+                    }
+                    .sign(icc_key, profile.dynamic_signature_format, &[]),
+                })
+                .into(),
+            OdaMethod::Dda => Vec::new(),
+        }
+    }
+
+    fn altered_application_cryptograms(&self, terminal: &Terminal) -> [(&'static str, ApplicationCryptogram); 5] {
+        let original = self.application_cryptogram.as_ref().unwrap();
+        let with_terminal = |altered: Terminal| ApplicationCryptogram {
+            cdol1_data: altered.mastercard_cdol1_data(),
+            ..original.clone()
+        };
+        let with_issuer_application_data = |issuer_application_data| ApplicationCryptogram {
+            issuer_application_data,
+            ..original.clone()
+        };
+        [
+            (
+                "ONE_CENT",
+                with_terminal(Terminal {
+                    amount_authorised: ONE_CENT,
+                    ..terminal.clone()
+                }),
+            ),
+            (
+                "US_DOLLAR",
+                with_terminal(Terminal {
+                    currency_code: US_DOLLAR,
+                    ..terminal.clone()
+                }),
+            ),
+            (
+                "PDOL",
+                ApplicationCryptogram {
+                    pdol_data: vec![ATTENDED_OFFLINE_WITH_ONLINE_CAPABILITY],
+                    ..original.clone()
+                },
+            ),
+            ("NO_ISSUER_APPLICATION_DATA", with_issuer_application_data(None)),
+            (
+                "LONGEST_ISSUER_APPLICATION_DATA",
+                with_issuer_application_data(Some(vec![PAD_BYTE; ISSUER_APPLICATION_DATA_MAX_BYTE_LEN])),
+            ),
+        ]
     }
 
     fn elements(&self, profile: &CardProfile) -> Vec<Element> {
@@ -515,7 +606,9 @@ impl DynamicData {
         if let Some(application_cryptogram) = &self.application_cryptogram {
             elements.push(Element::new("9F27", &[ARQC_CRYPTOGRAM_INFORMATION], FROM_GENERATE_AC));
             elements.push(Element::new("9F36", &application_cryptogram.transaction_counter, FROM_GENERATE_AC));
-            elements.push(Element::new("9F10", &application_cryptogram.issuer_application_data, FROM_GENERATE_AC));
+            if let Some(issuer_application_data) = &application_cryptogram.issuer_application_data {
+                elements.push(Element::new("9F10", issuer_application_data, FROM_GENERATE_AC));
+            }
         }
         if profile.signed_record.is_some() {
             elements.push(Element::new("9F4A", &AIP_TAG_LIST, FROM_READ_RECORD));
