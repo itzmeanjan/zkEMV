@@ -26,6 +26,7 @@ const ICC_DYNAMIC_NUMBER_BYTE_LEN: usize = 8;
 const ARQC_CRYPTOGRAM_INFORMATION: u8 = 0x80;
 const APPLICATION_CRYPTOGRAM_BYTE_LEN: usize = 8;
 const TRANSACTION_DATA_HASH_BYTE_LEN: usize = 20;
+const ISSUER_APPLICATION_DATA_BYTE_LEN: usize = 18;
 const FDDA_VERSION: u8 = 0x01;
 const CARD_RANDOM_BYTE_LEN: usize = 4;
 const CARD_TRANSACTION_QUALIFIERS_BYTE_LEN: usize = 2;
@@ -371,6 +372,7 @@ struct ApplicationCryptogram {
     transaction_counter: Vec<u8>,
     cryptogram: Vec<u8>,
     transaction_data_hash: Vec<u8>,
+    issuer_application_data: Vec<u8>,
 }
 
 impl ApplicationCryptogram {
@@ -379,6 +381,7 @@ impl ApplicationCryptogram {
             transaction_counter: random_bytes(rng, TRANSACTION_COUNTER_BYTE_LEN),
             cryptogram: random_bytes(rng, APPLICATION_CRYPTOGRAM_BYTE_LEN),
             transaction_data_hash: random_bytes(rng, TRANSACTION_DATA_HASH_BYTE_LEN),
+            issuer_application_data: random_bytes(rng, ISSUER_APPLICATION_DATA_BYTE_LEN),
         }
     }
 
@@ -437,6 +440,7 @@ impl DynamicData {
         if let Some(application_cryptogram) = &self.application_cryptogram {
             elements.push(Element::new("9F27", &[ARQC_CRYPTOGRAM_INFORMATION], FROM_GENERATE_AC));
             elements.push(Element::new("9F36", &application_cryptogram.transaction_counter, FROM_GENERATE_AC));
+            elements.push(Element::new("9F10", &application_cryptogram.issuer_application_data, FROM_GENERATE_AC));
         }
         if profile.signed_record.is_some() {
             elements.push(Element::new("9F4A", &AIP_TAG_LIST, FROM_READ_RECORD));

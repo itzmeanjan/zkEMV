@@ -9,6 +9,8 @@ use crate::{
 };
 
 const MASTERCARD_STATIC_RECORD_BYTE_LEN: usize = 129;
+const CDOL1_BYTE_LEN: usize = 33;
+const MASTERCARD_CONTACTLESS_CDOL1: &str = "9F02069F03069F1A0295055F2A029A039C019F37049F35019F45029F4C089F3403";
 const VISA_STATIC_RECORD_BYTE_LEN: usize = 20;
 
 pub(crate) struct CardProfile {
@@ -58,7 +60,7 @@ impl CardProfile {
             signed_record: Some(SignedRecord {
                 sfi: 2,
                 number: 1,
-                layout: RecordLayout::Mastercard,
+                layout: RecordLayout::Mastercard(Cdol1::Random),
             }),
             bin_attributes: BinAttributes {
                 country: 998,
@@ -100,9 +102,9 @@ impl CardProfile {
             dynamic_signature_source: "GENERATE AC",
             application_interchange_profile: [0x19, 0x80],
             signed_record: Some(SignedRecord {
-                sfi: 2,
+                sfi: 6,
                 number: 1,
-                layout: RecordLayout::Mastercard,
+                layout: RecordLayout::Mastercard(Cdol1::Contactless),
             }),
             bin_attributes: BinAttributes {
                 country: 996,
@@ -164,16 +166,30 @@ impl SignedRecord {
     }
 }
 
+enum Cdol1 {
+    Random,
+    Contactless,
+}
+
+impl Cdol1 {
+    fn value(&self, rng: &mut Rng) -> Vec<u8> {
+        match self {
+            Self::Random => random_bytes(rng, CDOL1_BYTE_LEN),
+            Self::Contactless => const_hex::decode(MASTERCARD_CONTACTLESS_CDOL1).unwrap(),
+        }
+    }
+}
+
 enum RecordLayout {
     Visa,
-    Mastercard,
+    Mastercard(Cdol1),
 }
 
 impl RecordLayout {
     const fn template_value_byte_len(&self) -> usize {
         match self {
             Self::Visa => VISA_STATIC_RECORD_BYTE_LEN,
-            Self::Mastercard => MASTERCARD_STATIC_RECORD_BYTE_LEN,
+            Self::Mastercard(_) => MASTERCARD_STATIC_RECORD_BYTE_LEN,
         }
     }
 
@@ -184,13 +200,13 @@ impl RecordLayout {
                 (&[0x5A], packed_pan.to_vec()),
                 (&[0x9F, 0x4A], AIP_TAG_LIST.to_vec()),
             ],
-            Self::Mastercard => vec![
+            Self::Mastercard(cdol1) => vec![
                 (&[0x5F, 0x25], vec![0x26, 0x01, 0x01]),
                 (&[0x5F, 0x24], vec![0x49, 0x12, 0x31]),
                 (&[0x5A], packed_pan.to_vec()),
                 (&[0x5F, 0x34], vec![0x01]),
                 (&[0x9F, 0x07], vec![0xFF, 0x00]),
-                (&[0x8C], random_bytes(rng, 33)),
+                (&[0x8C], cdol1.value(rng)),
                 (&[0x8D], random_bytes(rng, 12)),
                 (&[0x8E], random_bytes(rng, 14)),
                 (&[0x9F, 0x0D], random_bytes(rng, 5)),
