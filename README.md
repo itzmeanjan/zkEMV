@@ -69,7 +69,7 @@ The circuits are built from three Noir libraries in `circuits/`:
 
 - `emv` recovers the ICC public key from the CA key, as EMV Book 2[^emv-book2] sections 6.2 to 6.4 specify.
 - `dda` verifies the dynamic signature, Book 2 section 6.5.2, over the nonce and the terminal data that follows it.
-- `cda` verifies the dynamic signature that the card returns with an application cryptogram, Book 2 section 6.6.2, over the nonce.
+- `cda` verifies the dynamic signature that the card returns with an application cryptogram, Book 2 section 6.6.2, over the nonce and the hash of the transaction data.
 
 `dda` and `cda` are generic over the issuer and ICC key widths.
 Each circuit sets these widths and a bound on the static data, then calls `dda` or `cda`.
@@ -80,13 +80,21 @@ Visa fDDA signs the terminal data of Book C-3 table C-1[^9f69] in place of a DDO
 
 In CDA, the signed data also holds the application cryptogram and a hash of the transaction data.
 `cda` checks that the signed data is long enough for them, so it rejects a DDA signature.
-It does not check the cryptogram information data or the hash of the transaction data, so it does not check the transaction amount.
+The transaction data is the data of the GENERATE AC command, followed by the response of the card without the signature.
+`cda` compares its SHA-1 hash with the signed hash, and checks that the amount and the currency in it are zero.
+
+The card selects the order of the command data in its CDOL1 (`8C`), which the issuer signs.
+`cda` checks that this list starts with `9F02`, `9F03`, `9F1A`, `95` and `5F2A`, so that the positions of the amount and the currency are known.
+It rejects a card with a different start of the list.
+It does not support a card that asks for data in a PDOL (`9F38`), because such a card puts that data first in the transaction data.
+It does not check the cryptogram information data (`9F27`), because the proof does not depend on the payment decision of the card.
+Each circuit that calls `cda` also sets a bound on the transaction data.
 
 | Circuit | Path | Library | Scheme | Key widths in bits (CA / issuer / ICC) | Dynamic signature covers |
 | --- | --- | --- | --- | --- | --- |
 | `visa_fdda` | `circuits/visa/fdda` | `dda` | Visa fDDA | 1984 / 1408 / 1024 | `9F37 ‖ 9F02 ‖ 5F2A ‖ 9F69`[^9f69], where `9F02` and `5F2A` are zero |
 | `mastercard_dda` | `circuits/mastercard/dda` | `dda` | Mastercard DDA | 1984 / 1920 / 1152 | `9F37` |
-| `mastercard_cda` | `circuits/mastercard/cda` | `cda` | Mastercard CDA | 1984 / 1920 / 1152 | `9F37` |
+| `mastercard_cda` | `circuits/mastercard/cda` | `cda` | Mastercard CDA | 1984 / 1920 / 1152 | `9F37`, and the hash of the transaction data, where `9F02` and `5F2A` are zero |
 
 The `emv` crate describes a circuit by its ODA method and its key widths, not by the card network.
 Cards of one network can need different circuits.
@@ -151,8 +159,8 @@ mastercard_dda
   TOTAL CONSTRAINTS:      93,103  (2^16.51)
   TOTAL WITNESSES:       161,844  (2^17.30)
 mastercard_cda
-  TOTAL CONSTRAINTS:      93,124  (2^16.51)
-  TOTAL WITNESSES:       161,874  (2^17.30)
+  TOTAL CONSTRAINTS:     103,308  (2^16.66)
+  TOTAL WITNESSES:       179,812  (2^17.46)
 ```
 
 The benchmarks prove and verify each circuit's synthetic card tap data.
@@ -161,12 +169,12 @@ Keep the device's screen on for the whole run, with the screen off, Android thro
 
 | Environment | Circuit | Prove | Verify | Proof size |
 | --- | --- | --- | --- | --- |
-| Ubuntu 26.10 on Intel Core i7-1260P with 16 threads and 15GB RAM | `visa_fdda` | 859 ms | 110 ms | 636.6 KiB |
-| Ubuntu 26.10 on Intel Core i7-1260P with 16 threads and 15GB RAM | `mastercard_dda` | 831 ms | 111 ms | 639.0 KiB |
-| Ubuntu 26.10 on Intel Core i7-1260P with 16 threads and 15GB RAM | `mastercard_cda` | 846 ms | 108 ms | 635.2 KiB |
-| Android 17 on Samsung Galaxy S25 Ultra (Snapdragon 8 Elite) with 8 cores and 12GB RAM | `visa_fdda` | 591 ms | 107 ms | 637.1 KiB |
-| Android 17 on Samsung Galaxy S25 Ultra (Snapdragon 8 Elite) with 8 cores and 12GB RAM | `mastercard_dda` | 643 ms | 110 ms | 635.8 KiB |
-| Android 17 on Samsung Galaxy S25 Ultra (Snapdragon 8 Elite) with 8 cores and 12GB RAM | `mastercard_cda` | 701 ms | 113 ms | 636.3 KiB |
+| Ubuntu 26.10 on Intel Core i7-1260P with 16 threads and 15GB RAM | `visa_fdda` | 854 ms | 104 ms | 636.4 KiB |
+| Ubuntu 26.10 on Intel Core i7-1260P with 16 threads and 15GB RAM | `mastercard_dda` | 834 ms | 106 ms | 638.0 KiB |
+| Ubuntu 26.10 on Intel Core i7-1260P with 16 threads and 15GB RAM | `mastercard_cda` | 844 ms | 114 ms | 634.2 KiB |
+| Android 17 on Samsung Galaxy S25 Ultra (Snapdragon 8 Elite) with 8 cores and 12GB RAM | `visa_fdda` | 609 ms | 97 ms | 636.3 KiB |
+| Android 17 on Samsung Galaxy S25 Ultra (Snapdragon 8 Elite) with 8 cores and 12GB RAM | `mastercard_dda` | 633 ms | 113 ms | 634.4 KiB |
+| Android 17 on Samsung Galaxy S25 Ultra (Snapdragon 8 Elite) with 8 cores and 12GB RAM | `mastercard_cda` | 697 ms | 107 ms | 632.1 KiB |
 
 > [!IMPORTANT]
 > None of the devices were connected to direct power during the benchmark experiments.
@@ -206,7 +214,7 @@ In short, it reduces both parties' exposure to data breaches.
 No.
 zkEMV is an offline protocol built on top of EMV's offline data authentication: it does not need to talk to the card issuer or the payment network.
 On Visa cards, which implement ODA as fast dynamic data authentication (fDDA), each tap also produces a payment cryptogram (ARQC) for an amount of zero in currency code `000`, and increments the on-chip transaction counter by one.
-A CDA card also produces a payment cryptogram and increments its transaction counter on each tap.
+A CDA card also produces a payment cryptogram for an amount of zero in currency code `000`, and increments its transaction counter on each tap.
 The zkEMV mobile application running on the user's device discards that ARQC, so no charge occurs.
 But this exposes the card to cloning attacks[^pre-play] if the app or the device itself is malicious.
 

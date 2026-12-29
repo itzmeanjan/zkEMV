@@ -13,6 +13,7 @@ mod policy;
 mod rsa;
 mod sha1;
 mod tests;
+mod transaction_data;
 
 pub use bin_table::{BinAttributes, BinMembership};
 pub use bytes::{BITS_PER_BYTE, concat, decode_hex};
@@ -27,3 +28,4 @@ pub use card_chain::{
 pub use certificates::Certificates;
 pub use interface::{Challenge, Revealed, TrustAnchors};
 pub use nullifier::nullifier;
+pub use transaction_data::assert_cdol1_start;

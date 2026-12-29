@@ -9,7 +9,7 @@ use serde_json::json;
 
 mod common;
 use common::{
-    mock::{self, MockTap, TestCircuit},
+    mock::{self, GenerateAc, MockTap, TestCircuit},
     session::{ORIGIN, issue, issue_in_month, receive, receive_at, today},
 };
 
@@ -653,13 +653,71 @@ fn visa_cards_prove_with_card_auth_related_data_of_5_to_16_bytes() {
     for byte_len in [5, 6, 8, 16] {
         let issued = issue();
         let received = receive(&issued);
-        let tap = MockTap::altered_before_signing(&received, TestCircuit::VisaFdda.name(), |value_by_tag| {
-            let card_auth_related_data = value_by_tag.get_mut(DataObject::CardAuthenticationRelatedData.tag()).unwrap();
+        let tap = MockTap::altered_before_signing(&received, TestCircuit::VisaFdda.name(), |responses| {
+            let card_auth_related_data = responses.value_by_tag.get_mut(DataObject::CardAuthenticationRelatedData.tag()).unwrap();
             card_auth_related_data.resize(byte_len, 0xA5);
         });
         let proof = prove_tap_without_bin_table(&received, &tap).unwrap();
         verify(issued, TestCircuit::VisaFdda, &proof).unwrap();
     }
+}
+
+fn cda_tap_with_altered_generate_ac(challenge: &Challenge<Received>, alter: impl FnOnce(&mut GenerateAc)) -> MockTap {
+    MockTap::altered_before_signing(challenge, TestCircuit::MastercardCda.name(), |responses| {
+        alter(responses.generate_ac.as_mut().unwrap());
+    })
+}
+
+#[test]
+fn cda_cards_prove_with_issuer_application_data_of_0_to_32_bytes() {
+    const RESPONSE_BEFORE_ISSUER_APPLICATION_DATA_BYTE_LEN: usize = 157;
+
+    for issuer_application_data in [Vec::new(), [&[0x9F, 0x10, 0x20][..], &[0xA5; 32]].concat()] {
+        let issued = issue();
+        let received = receive(&issued);
+        let tap = cda_tap_with_altered_generate_ac(&received, |generate_ac| {
+            generate_ac.response_template_value.truncate(RESPONSE_BEFORE_ISSUER_APPLICATION_DATA_BYTE_LEN);
+            generate_ac.response_template_value.extend(&issuer_application_data);
+        });
+        let proof = prove_tap_without_bin_table(&received, &tap).unwrap();
+        verify(issued, TestCircuit::MastercardCda, &proof).unwrap();
+    }
+}
+
+#[test]
+fn cda_card_with_a_signed_nonzero_amount_or_currency_cannot_be_proved() {
+    const LAST_AMOUNT_BYTE_OFFSET: usize = 5;
+    const LAST_CURRENCY_BYTE_OFFSET: usize = 20;
+
+    let challenge = receive(&issue());
+    for nonzero_offset in [LAST_AMOUNT_BYTE_OFFSET, LAST_CURRENCY_BYTE_OFFSET] {
+        let tap = cda_tap_with_altered_generate_ac(&challenge, |generate_ac| generate_ac.cdol1_data[nonzero_offset] = 1);
+        let error = prove_tap_without_bin_table(&challenge, &tap).unwrap_err();
+        assert!(matches!(error, Error::Proving(_)), "{nonzero_offset}: {error}");
+    }
+}
+
+#[test]
+fn cda_card_with_transaction_data_that_it_did_not_sign_cannot_be_proved() {
+    let challenge = receive(&issue());
+    let mut tap = MockTap::of_circuit(&challenge, TestCircuit::MastercardCda);
+    *tap.generate_ac.as_mut().unwrap().cdol1_data.last_mut().unwrap() ^= 1;
+    let error = prove_tap_without_bin_table(&challenge, &tap).unwrap_err();
+    assert!(matches!(error, Error::Proving(_)), "{error}");
+}
+
+#[test]
+fn cda_transaction_data_longer_than_the_circuits_bound_is_an_error() {
+    const TRANSACTION_DATA_MAX_BYTE_LEN: usize = 119;
+
+    let challenge = receive(&issue());
+    let mut tap = MockTap::of_circuit(&challenge, TestCircuit::MastercardCda);
+    tap.generate_ac.as_mut().unwrap().cdol1_data.resize(TRANSACTION_DATA_MAX_BYTE_LEN, 0);
+    let error = prove_tap_without_bin_table(&challenge, &tap).unwrap_err();
+    assert!(
+        matches!(error, Error::InvalidCardData("variable-length data exceeds the circuit's bound")),
+        "{error}"
+    );
 }
 
 #[test]

@@ -5,7 +5,13 @@ mod vectors;
 use crate::main;
 use emv::{BinMembership, nullifier};
 use vectors::{
-    BIN_MEMBERSHIP, CARD, CHALLENGE, DDA_SIGNED_DYNAMIC_APP_DATA, ICC_MODULUS, TRUST_ANCHORS,
+    BIN_MEMBERSHIP, CARD, CHALLENGE, DDA_SIGNED_DYNAMIC_APP_DATA, ICC_MODULUS,
+    LONGEST_ISSUER_APPLICATION_DATA_SIGNED_DYNAMIC_APP_DATA,
+    LONGEST_ISSUER_APPLICATION_DATA_TRANSACTION_DATA,
+    NO_ISSUER_APPLICATION_DATA_SIGNED_DYNAMIC_APP_DATA, NO_ISSUER_APPLICATION_DATA_TRANSACTION_DATA,
+    ONE_CENT_SIGNED_DYNAMIC_APP_DATA, ONE_CENT_TRANSACTION_DATA, PDOL_SIGNED_DYNAMIC_APP_DATA,
+    PDOL_TRANSACTION_DATA, TRUST_ANCHORS, US_DOLLAR_SIGNED_DYNAMIC_APP_DATA,
+    US_DOLLAR_TRANSACTION_DATA,
 };
 
 #[test]
@@ -122,6 +128,88 @@ fn tampered_signed_dynamic_app_data_fails() {
 fn dda_signature_of_the_same_card_fails() {
     let mut card = CARD;
     card.signed_dynamic_app_data = DDA_SIGNED_DYNAMIC_APP_DATA;
+    let _ = main(TRUST_ANCHORS, CHALLENGE, card, BIN_MEMBERSHIP);
+}
+
+fn verify_with_transaction_data<let N: u32>(
+    transaction_data: [u8; N],
+    signed_dynamic_app_data: [u8; 144],
+) {
+    let mut card = CARD;
+    card.transaction_data = BoundedVec::from_array(transaction_data);
+    card.signed_dynamic_app_data = signed_dynamic_app_data;
+    let _ = main(TRUST_ANCHORS, CHALLENGE, card, BIN_MEMBERSHIP);
+}
+
+#[test]
+fn response_without_issuer_application_data_verifies() {
+    verify_with_transaction_data(
+        NO_ISSUER_APPLICATION_DATA_TRANSACTION_DATA,
+        NO_ISSUER_APPLICATION_DATA_SIGNED_DYNAMIC_APP_DATA,
+    );
+}
+
+#[test]
+fn response_with_the_longest_issuer_application_data_verifies() {
+    verify_with_transaction_data(
+        LONGEST_ISSUER_APPLICATION_DATA_TRANSACTION_DATA,
+        LONGEST_ISSUER_APPLICATION_DATA_SIGNED_DYNAMIC_APP_DATA,
+    );
+}
+
+#[test(should_fail_with = "amount is not zero")]
+fn signed_nonzero_amount_fails() {
+    verify_with_transaction_data(ONE_CENT_TRANSACTION_DATA, ONE_CENT_SIGNED_DYNAMIC_APP_DATA);
+}
+
+#[test(should_fail_with = "currency code is not zero")]
+fn signed_nonzero_currency_fails() {
+    verify_with_transaction_data(
+        US_DOLLAR_TRANSACTION_DATA,
+        US_DOLLAR_SIGNED_DYNAMIC_APP_DATA,
+    );
+}
+
+#[test(should_fail_with = "amount is not zero")]
+fn signed_pdol_data_fails() {
+    verify_with_transaction_data(PDOL_TRANSACTION_DATA, PDOL_SIGNED_DYNAMIC_APP_DATA);
+}
+
+#[test(should_fail_with = "transaction data hash mismatch")]
+fn nonzero_amount_with_its_bytes_set_to_zero_fails() {
+    let mut card = CARD;
+    card.signed_dynamic_app_data = ONE_CENT_SIGNED_DYNAMIC_APP_DATA;
+    let _ = main(TRUST_ANCHORS, CHALLENGE, card, BIN_MEMBERSHIP);
+}
+
+#[test(should_fail_with = "transaction data hash mismatch")]
+fn tampered_cdol1_data_fails() {
+    let mut card = CARD;
+    let b = card.transaction_data.get(42);
+    card.transaction_data.set(42, b ^ 1);
+    let _ = main(TRUST_ANCHORS, CHALLENGE, card, BIN_MEMBERSHIP);
+}
+
+#[test(should_fail_with = "transaction data hash mismatch")]
+fn tampered_generate_ac_response_fails() {
+    let mut card = CARD;
+    let b = card.transaction_data.get(43);
+    card.transaction_data.set(43, b ^ 1);
+    let _ = main(TRUST_ANCHORS, CHALLENGE, card, BIN_MEMBERSHIP);
+}
+
+#[test(should_fail_with = "transaction data hash mismatch")]
+fn truncated_transaction_data_fails() {
+    let mut card = CARD;
+    let _ = card.transaction_data.pop();
+    let _ = main(TRUST_ANCHORS, CHALLENGE, card, BIN_MEMBERSHIP);
+}
+
+#[test(should_fail_with = "no supported CDOL1 in the signed static data")]
+fn unsupported_cdol1_fails() {
+    let mut card = CARD;
+    let cdol1_amount_tag_offset = 33;
+    card.certificates.static_data_to_authenticate.set(cdol1_amount_tag_offset, 0x5F);
     let _ = main(TRUST_ANCHORS, CHALLENGE, card, BIN_MEMBERSHIP);
 }
 
