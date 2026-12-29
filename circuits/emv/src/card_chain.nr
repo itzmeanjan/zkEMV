@@ -6,6 +6,7 @@ use crate::{
     policy::{assert_issuer_id_matches_pan, assert_not_expired},
     rsa::{LIMB_BYTE_LEN, RsaKey},
     sha1,
+    transaction_data::assert_zero_amount_and_currency,
 };
 
 pub global CA_PUBKEY_BIT_LEN: u32 = 1984;
@@ -85,6 +86,10 @@ global ICC_DYNAMIC_NUMBER_MIN_BYTE_LEN: u32 = 2;
 global ICC_DYNAMIC_NUMBER_MAX_BYTE_LEN: u32 = 8;
 global CRYPTOGRAM_INFORMATION_DATA_BYTE_LEN: u32 = 1;
 global APPLICATION_CRYPTOGRAM_BYTE_LEN: u32 = 8;
+global TRANSACTION_DATA_HASH_OFFSET_AFTER_NUMBER: u32 = ICC_DYNAMIC_NUMBER_BYTE_LEN_OFFSET
+    + LENGTH_FIELD_BYTE_LEN
+    + CRYPTOGRAM_INFORMATION_DATA_BYTE_LEN
+    + APPLICATION_CRYPTOGRAM_BYTE_LEN;
 global CDA_DYNAMIC_DATA_OVERHEAD_BYTE_LEN: u32 = LENGTH_FIELD_BYTE_LEN
     + CRYPTOGRAM_INFORMATION_DATA_BYTE_LEN
     + APPLICATION_CRYPTOGRAM_BYTE_LEN
@@ -116,11 +121,17 @@ fn assert_envelope<let L: u32, let F: u32>(m: [u8; L], formats: [u8; F]) {
 }
 
 fn assert_hash<let L: u32>(m: [u8; L], digest: [Field; HASH_WORD_COUNT]) {
-    let embedded: [u8; HASH_BYTE_LEN] = bytes::read(m, L - HASH_AND_TRAILER_BYTE_LEN);
+    assert_eq(embedded_digest(m, L - HASH_AND_TRAILER_BYTE_LEN), digest, "recovered hash mismatch");
+}
+
+fn embedded_digest<let L: u32>(m: [u8; L], offset: u32) -> [Field; HASH_WORD_COUNT] {
+    let mut digest = [0; HASH_WORD_COUNT];
     for k in 0..HASH_WORD_COUNT {
-        let word: [u8; HASH_WORD_BYTE_LEN] = bytes::read(embedded, HASH_WORD_BYTE_LEN * k);
-        assert_eq(bytes::be_bytes_to_field(word), digest[k], "recovered hash mismatch");
+        let word: [u8; HASH_WORD_BYTE_LEN] = bytes::read(m, offset + HASH_WORD_BYTE_LEN * k);
+        digest[k] = bytes::be_bytes_to_field(word);
     }
+
+    digest
 }
 
 /// Book 2 section 6.6.2, step 5. Data can follow the fields of table 19: Book C-2 tables 6.4 to 6.7.
@@ -135,6 +146,19 @@ pub fn assert_cda_dynamic_data<let L: u32>(m: [u8; L]) {
         m[DYNAMIC_DATA_BYTE_LEN_OFFSET] as u32
             >= CDA_DYNAMIC_DATA_OVERHEAD_BYTE_LEN + icc_dynamic_number_byte_len,
         "ICC dynamic data is too short for CDA",
+    );
+}
+
+pub(crate) fn assert_transaction_data_hash<let L: u32, let T: u32>(
+    m: [u8; L],
+    transaction_data: BoundedVec<u8, T>,
+) {
+    let offset =
+        TRANSACTION_DATA_HASH_OFFSET_AFTER_NUMBER + m[ICC_DYNAMIC_NUMBER_BYTE_LEN_OFFSET] as u32;
+    assert_eq(
+        embedded_digest(m, offset),
+        sha1::digest_words_var([], transaction_data),
+        "transaction data hash mismatch",
     );
 }
 
@@ -325,6 +349,13 @@ impl<let K: u32> IccKey<K> {
 impl<let K: u32> SdadRecoveredData<K> {
     pub fn with_application_cryptogram(self) -> Self {
         assert_cda_dynamic_data(self.bytes);
+        self
+    }
+
+    pub fn verify_transaction_data<let T: u32>(self, transaction_data: BoundedVec<u8, T>) -> Self {
+        assert_cda_dynamic_data(self.bytes);
+        assert_transaction_data_hash(self.bytes, transaction_data);
+        assert_zero_amount_and_currency(transaction_data);
         self
     }
 
